@@ -3,6 +3,7 @@ import { authRouter } from './routes/auth'
 import { gamesRouter } from './routes/games'
 import { adminRouter } from './routes/admin'
 import { pushRouter } from './routes/push'
+import { privacyHtml, smsTermsHtml } from './legal'
 
 export interface Env {
   PROHIBITIONDB: D1Database
@@ -64,6 +65,11 @@ https://prohibitioner.com
 Senders LLC, 2026
 `)
 )
+
+// Legal pages — static server-rendered HTML so compliance reviewers and
+// crawlers (which don't run JS) can read them without the SPA.
+app.get('/privacy',   (c) => c.html(privacyHtml))
+app.get('/sms-terms', (c) => c.html(smsTermsHtml))
 
 app.route('/auth', authRouter)
 
