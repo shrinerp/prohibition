@@ -7,7 +7,7 @@ const legalShell = (title: string, canonical: string, body: string) => `<!DOCTYP
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${title} — Prohibitioner</title>
-  <link rel="canonical" href="https://prohibitioner.com${canonical}" />
+  <link rel="canonical" href="https://game.prohibitioner.com${canonical}" />
   <meta name="theme-color" content="#1a0f00" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <style>
