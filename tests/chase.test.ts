@@ -1,0 +1,178 @@
+import { describe, it, expect } from 'vitest'
+import {
+  CHASE,
+  CHASE_TRAFFIC_GAP,
+  chaseTopSpeed,
+  chasePoliceSpeed,
+  chasePoliceCount,
+  chaseMinSeconds,
+  validateChaseResult,
+  resolveRunChase,
+  type ChaseContext,
+  type ChaseResult,
+} from '../src/game/chase'
+import { VEHICLES } from '../src/game/movement'
+import { resolveRun, HEAT_CHANGES } from '../src/game/police'
+
+const ctx: ChaseContext = { seed: 4242, vehicleId: 'workhorse', cargoAtStop: 10 }
+
+function result(overrides: Partial<ChaseResult> = {}): ChaseResult {
+  return { seed: 4242, escaped: true, cargoKept: 7, cargoDumped: 2, cargoSmashed: 1, seconds: 48, ...overrides }
+}
+
+describe('chaseTopSpeed()', () => {
+  it('is fastest empty and slower with every unit aboard', () => {
+    for (const id of Object.keys(VEHICLES)) {
+      const slots = VEHICLES[id].cargoSlots
+      expect(chaseTopSpeed(id, 0)).toBeGreaterThan(chaseTopSpeed(id, 1))
+      expect(chaseTopSpeed(id, 1)).toBeGreaterThan(chaseTopSpeed(id, slots))
+      expect(chaseTopSpeed(id, slots)).toBeGreaterThan(0)
+    }
+  })
+
+  it('orders empty vehicles by their movement multiplier', () => {
+    expect(chaseTopSpeed('whiskey_runner', 0)).toBeGreaterThan(chaseTopSpeed('roadster', 0))
+    expect(chaseTopSpeed('roadster', 0)).toBeGreaterThan(chaseTopSpeed('workhorse', 0))
+    expect(chaseTopSpeed('workhorse', 0)).toBeGreaterThan(chaseTopSpeed('truck', 0))
+  })
+
+  it('gives the base speed to an empty 1.0x vehicle', () => {
+    expect(chaseTopSpeed('workhorse', 0)).toBeCloseTo(CHASE.baseSpeed)
+  })
+
+  it('treats negative cargo as empty and unknown vehicles as immobile', () => {
+    expect(chaseTopSpeed('workhorse', -5)).toBe(chaseTopSpeed('workhorse', 0))
+    expect(chaseTopSpeed('zeppelin', 0)).toBe(0)
+  })
+})
+
+describe('police chase helpers', () => {
+  it('police get faster with heat and clamp outside 0-100', () => {
+    expect(chasePoliceSpeed(80)).toBeGreaterThan(chasePoliceSpeed(20))
+    expect(chasePoliceSpeed(-10)).toBe(chasePoliceSpeed(0))
+    expect(chasePoliceSpeed(250)).toBe(chasePoliceSpeed(100))
+  })
+
+  it('sends one, two or three cars by heat band', () => {
+    expect(chasePoliceCount(0)).toBe(1)
+    expect(chasePoliceCount(34)).toBe(1)
+    expect(chasePoliceCount(35)).toBe(2)
+    expect(chasePoliceCount(69)).toBe(2)
+    expect(chasePoliceCount(70)).toBe(3)
+    expect(chasePoliceCount(100)).toBe(3)
+  })
+
+  it('bigger cities have denser traffic', () => {
+    expect(CHASE_TRAFFIC_GAP.small).toBeGreaterThan(CHASE_TRAFFIC_GAP.medium)
+    expect(CHASE_TRAFFIC_GAP.medium).toBeGreaterThan(CHASE_TRAFFIC_GAP.large)
+    expect(CHASE_TRAFFIC_GAP.large).toBeGreaterThan(CHASE_TRAFFIC_GAP.major)
+  })
+})
+
+describe('chaseMinSeconds()', () => {
+  it('is the run length at empty top speed', () => {
+    expect(chaseMinSeconds('workhorse')).toBeCloseTo(CHASE.runLength / CHASE.baseSpeed)
+  })
+
+  it('is shorter for faster vehicles and infinite for unknown ones', () => {
+    expect(chaseMinSeconds('whiskey_runner')).toBeLessThan(chaseMinSeconds('truck'))
+    expect(chaseMinSeconds('zeppelin')).toBe(Infinity)
+  })
+})
+
+describe('validateChaseResult()', () => {
+  it('accepts a plausible escape and a plausible capture', () => {
+    expect(validateChaseResult(result(), ctx)).toBeNull()
+    expect(validateChaseResult(result({ escaped: false, seconds: 6 }), ctx)).toBeNull()
+  })
+
+  it('rejects anything that is not a well-formed result', () => {
+    expect(validateChaseResult(null, ctx)).toBe('malformed')
+    expect(validateChaseResult('escaped', ctx)).toBe('malformed')
+    expect(validateChaseResult({ escaped: true }, ctx)).toBe('malformed')
+    expect(validateChaseResult(result({ cargoKept: -1, cargoDumped: 10 }), ctx)).toBe('malformed')
+    expect(validateChaseResult(result({ cargoKept: 7.5 }), ctx)).toBe('malformed')
+    expect(validateChaseResult(result({ seconds: NaN }), ctx)).toBe('malformed')
+    expect(validateChaseResult(result({ seconds: 0 }), ctx)).toBe('malformed')
+    expect(validateChaseResult({ ...result(), escaped: 'yes' }, ctx)).toBe('malformed')
+  })
+
+  it('rejects a seed the server did not issue', () => {
+    expect(validateChaseResult(result({ seed: 1 }), ctx)).toBe('seed_mismatch')
+  })
+
+  it('rejects cargo that does not add up to what was aboard', () => {
+    expect(validateChaseResult(result({ cargoKept: 10 }), ctx)).toBe('cargo_mismatch')
+    expect(validateChaseResult(result({ cargoKept: 0, cargoDumped: 0, cargoSmashed: 0 }), ctx)).toBe('cargo_mismatch')
+  })
+
+  it('rejects an escape faster than the vehicle could drive the distance', () => {
+    const min = chaseMinSeconds('workhorse')
+    expect(validateChaseResult(result({ seconds: min - 0.1 }), ctx)).toBe('too_fast')
+    expect(validateChaseResult(result({ seconds: min }), ctx)).toBeNull()
+  })
+
+  it('does not apply the minimum time to a capture', () => {
+    expect(validateChaseResult(result({ escaped: false, seconds: 1 }), ctx)).toBeNull()
+  })
+
+  it('rejects a run longer than the cap', () => {
+    expect(validateChaseResult(result({ seconds: CHASE.maxSeconds + 1 }), ctx)).toBe('too_slow')
+  })
+
+  it('rejects a context with an unknown vehicle', () => {
+    expect(validateChaseResult(result(), { ...ctx, vehicleId: 'zeppelin' })).toBe('unknown_vehicle')
+  })
+})
+
+describe('resolveRunChase()', () => {
+  it('a plausible escape matches a winning dice run and loses dumped and smashed units', () => {
+    const out = resolveRunChase(result(), ctx, 2)
+    const dice = resolveRun(12)
+    expect(out.escaped).toBe(true)
+    expect(out.jailSeasons).toBe(0)
+    expect(out.heatDelta).toBe(dice.heatDelta)
+    expect(out.cratesLost).toBe(3)
+    expect(out.decidedBy).toBe('chase')
+    expect(out.rejection).toBeNull()
+  })
+
+  it('a plausible capture matches a failed dice run and still loses dumped and smashed units', () => {
+    const out = resolveRunChase(result({ escaped: false, cargoKept: 4, cargoDumped: 5, cargoSmashed: 1, seconds: 20 }), ctx, 12)
+    expect(out.escaped).toBe(false)
+    expect(out.jailSeasons).toBe(2)
+    expect(out.heatDelta).toBe(HEAT_CHANGES.runFail)
+    expect(out.cratesLost).toBe(6)
+    expect(out.decidedBy).toBe('chase')
+  })
+
+  it('ignores the fallback roll when the result is plausible', () => {
+    expect(resolveRunChase(result(), ctx, 2).escaped).toBe(true)
+    expect(resolveRunChase(result({ escaped: false, seconds: 9 }), ctx, 12).escaped).toBe(false)
+  })
+
+  it('falls back to the dice, with no cargo lost, when the result is implausible', () => {
+    const tampered = result({ seconds: 3 })
+    const lose = resolveRunChase(tampered, ctx, 8)
+    expect(lose).toEqual({ ...resolveRun(8), cratesLost: 0, decidedBy: 'dice', rejection: 'too_fast' })
+    expect(lose.escaped).toBe(false)
+
+    const win = resolveRunChase(tampered, ctx, 9)
+    expect(win).toEqual({ ...resolveRun(9), cratesLost: 0, decidedBy: 'dice', rejection: 'too_fast' })
+    expect(win.escaped).toBe(true)
+  })
+
+  it('reports why each implausible result was rejected', () => {
+    expect(resolveRunChase(undefined, ctx, 7).rejection).toBe('malformed')
+    expect(resolveRunChase(result({ seed: 9 }), ctx, 7).rejection).toBe('seed_mismatch')
+    expect(resolveRunChase(result({ cargoDumped: 9 }), ctx, 7).rejection).toBe('cargo_mismatch')
+    expect(resolveRunChase(result(), { ...ctx, vehicleId: 'zeppelin' }, 7).rejection).toBe('unknown_vehicle')
+  })
+
+  it('an empty vehicle can escape having lost nothing', () => {
+    const empty: ChaseContext = { seed: 7, vehicleId: 'roadster', cargoAtStop: 0 }
+    const out = resolveRunChase({ seed: 7, escaped: true, cargoKept: 0, cargoDumped: 0, cargoSmashed: 0, seconds: 45 }, empty, 2)
+    expect(out.escaped).toBe(true)
+    expect(out.cratesLost).toBe(0)
+  })
+})
