@@ -1,0 +1,161 @@
+import { VEHICLES } from './movement'
+import { resolveRun, type PopulationTier } from './police'
+
+/**
+ * Getaway chase — the playable version of "Make a Run For It".
+ *
+ * The client plays the chase and reports a ChaseResult. The server cannot
+ * replay it, so it only checks that the result is plausible; anything that
+ * fails the check is decided by the old 2d6 roll instead.
+ *
+ * The constants and speed helpers here are the source of truth. The frontend
+ * keeps its own copy (shared code is duplicated by design) — keep them in sync.
+ */
+
+export const CHASE = {
+  /** Metres from the police stop to the county line. */
+  runLength: 1100,
+  /** Top speed in m/s of an empty vehicle with movementMultiplier 1.0. */
+  baseSpeed: 27,
+  /** Exponent applied to the vehicle's movementMultiplier. */
+  speedExponent: 0.6,
+  /** Fraction of top speed lost with a full load. */
+  fullLoadPenalty: 0.16,
+  /** Further fraction of top speed lost per unit carried. */
+  perUnitPenalty: 0.002,
+  /** Police top speed in m/s at zero heat. */
+  policeBaseSpeed: 23,
+  /** Police top speed gained per point of heat. */
+  policeSpeedPerHeat: 0.06,
+  /** Longest run the server will believe, in seconds. */
+  maxSeconds: 600,
+} as const
+
+/** Average metres between cars on the road, by city size. Smaller is busier. */
+export const CHASE_TRAFFIC_GAP: Record<PopulationTier, number> = {
+  small:  125,
+  medium: 82,
+  large:  58,
+  major:  42,
+}
+
+/** What the client reports when a chase ends. */
+export interface ChaseResult {
+  /** Must match the seed the server issued with the encounter. */
+  seed: number
+  escaped: boolean
+  /** Units still aboard when the chase ended, whether or not the player escaped. */
+  cargoKept: number
+  /** Units thrown off the back on purpose. */
+  cargoDumped: number
+  /** Units broken in crashes. */
+  cargoSmashed: number
+  /** Time from the start of the chase to its end. */
+  seconds: number
+}
+
+/** What the server knew when it issued the encounter. */
+export interface ChaseContext {
+  seed: number
+  vehicleId: string
+  /** Units aboard the stopped vehicle when the encounter was created. */
+  cargoAtStop: number
+}
+
+export type ChaseRejection =
+  | 'malformed'
+  | 'unknown_vehicle'
+  | 'seed_mismatch'
+  | 'cargo_mismatch'
+  | 'too_fast'
+  | 'too_slow'
+
+export interface RunChaseResult {
+  escaped: boolean
+  jailSeasons: number
+  heatDelta: number
+  /** Units to remove from the stopped vehicle (dumped + smashed). */
+  cratesLost: number
+  /** 'chase' when the reported result was used, 'dice' when it was rejected. */
+  decidedBy: 'chase' | 'dice'
+  rejection: ChaseRejection | null
+}
+
+/** Top speed in m/s for a vehicle carrying `cargo` units. Returns 0 for an unknown vehicle. */
+export function chaseTopSpeed(vehicleId: string, cargo: number): number {
+  const vehicle = VEHICLES[vehicleId]
+  if (!vehicle) return 0
+  const units = Math.max(0, cargo)
+  const loadFraction = Math.min(1, units / vehicle.cargoSlots)
+  const empty = CHASE.baseSpeed * Math.pow(vehicle.movementMultiplier, CHASE.speedExponent)
+  return empty * (1 - CHASE.fullLoadPenalty * loadFraction - CHASE.perUnitPenalty * units)
+}
+
+/** Police top speed in m/s at a given heat (clamped to 0–100). */
+export function chasePoliceSpeed(heat: number): number {
+  const h = Math.max(0, Math.min(100, heat))
+  return CHASE.policeBaseSpeed + h * CHASE.policeSpeedPerHeat
+}
+
+/** How many police cars give chase at a given heat. */
+export function chasePoliceCount(heat: number): number {
+  if (heat < 35) return 1
+  if (heat < 70) return 2
+  return 3
+}
+
+/**
+ * The shortest time in which a vehicle could reach the county line: the full
+ * distance at its empty top speed. A real run is always slower, because the
+ * car starts below top speed and dumping cargo takes time.
+ */
+export function chaseMinSeconds(vehicleId: string): number {
+  const speed = chaseTopSpeed(vehicleId, 0)
+  return speed > 0 ? CHASE.runLength / speed : Infinity
+}
+
+const isCount = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isInteger(n) && n >= 0
+
+/** Returns why a reported result cannot be trusted, or null if it is plausible. */
+export function validateChaseResult(result: unknown, ctx: ChaseContext): ChaseRejection | null {
+  if (!result || typeof result !== 'object') return 'malformed'
+  const r = result as Partial<ChaseResult>
+  if (
+    typeof r.escaped !== 'boolean' ||
+    !isCount(r.cargoKept) || !isCount(r.cargoDumped) || !isCount(r.cargoSmashed) ||
+    typeof r.seed !== 'number' ||
+    typeof r.seconds !== 'number' || !Number.isFinite(r.seconds) || r.seconds <= 0
+  ) return 'malformed'
+
+  if (!VEHICLES[ctx.vehicleId]) return 'unknown_vehicle'
+  if (r.seed !== ctx.seed) return 'seed_mismatch'
+  if (r.cargoKept + r.cargoDumped + r.cargoSmashed !== ctx.cargoAtStop) return 'cargo_mismatch'
+  if (r.seconds > CHASE.maxSeconds) return 'too_slow'
+  if (r.escaped && r.seconds < chaseMinSeconds(ctx.vehicleId)) return 'too_fast'
+  return null
+}
+
+/**
+ * Resolve a Run that was played as a chase.
+ *
+ * A plausible result decides the outcome: escaping or being caught carries the
+ * same jail term and heat change as the dice version, and every unit dumped or
+ * smashed is lost either way. An implausible result is ignored and the run is
+ * decided by `fallbackRoll` (2d6, rolled by the caller) with no cargo lost.
+ */
+export function resolveRunChase(result: unknown, ctx: ChaseContext, fallbackRoll: number): RunChaseResult {
+  const rejection = validateChaseResult(result, ctx)
+  if (rejection) {
+    return { ...resolveRun(fallbackRoll), cratesLost: 0, decidedBy: 'dice', rejection }
+  }
+  const r = result as ChaseResult
+  // Reuse the dice outcomes so the two paths can never drift apart.
+  const outcome = resolveRun(r.escaped ? 12 : 2)
+  return {
+    ...outcome,
+    cratesLost: r.cargoDumped + r.cargoSmashed,
+    decidedBy: 'chase',
+    rejection: null,
+  }
+}
