@@ -44,12 +44,18 @@ export interface Scenery { trees: Tree[]; poles: Pole[]; obstacles: Obstacle[] }
 /** Two sine waves added together: amplitude, wavelength and phase of each. */
 export interface Wave { a1: number; l1: number; p1: number; a2: number; l2: number; p2: number }
 
-/** A dirt road that leaves the road on one side, runs beside it out of sight, and rejoins. */
+/**
+ * A dirt-road shortcut. Over its length the highway swings out wide to one side
+ * around a sharp bend, while the dirt road carries straight on across the inside
+ * and meets the highway again where it comes back.
+ */
 export interface DirtTrack {
   from: number
   to: number
-  /** 1 leaves to the right, -1 to the left. */
+  /** Which side of the highway the dirt road is on: 1 right, -1 left. The highway bends away to the other side. */
   side: 1 | -1
+  /** How far the highway swings out at the middle of the bend, in metres. */
+  bulge: number
 }
 
 export interface Course {
@@ -70,24 +76,41 @@ export const POLE_LAT = 7.6
 
 /** Shape of every dirt road. */
 export const DIRT = {
-  /** How far from the centre line the track runs once it is clear of the road. */
-  offset: 14,
-  /** Length of the stretch over which it leaves, and later rejoins, the road. */
-  easeLength: 100,
   /** Half the width that counts as being on it. */
   halfWidth: 3.6,
-  /** Where its centre sits at the very start and end: in the lane on that side. */
+  /** Where its centre sits at the fork and where it rejoins: in the lane on its side. */
   startLat: 2.5,
+  /** How far past the fork a car commits to one way or the other, by which lane it is in. */
+  decideAfter: 15,
+  /** How far out from the track's centre a car can stray before the ditch stops it. */
+  latLimit: 9,
   /** How far before the fork the driver is told about it. */
-  warnDistance: 170,
+  warnDistance: 220,
 } as const
 
-/** Centre of a dirt track at `s`, or null outside its length. */
+/** How far the highway has swung away from its straight line at `s`, because of this shortcut's bend. */
+export function bulgeOf(t: DirtTrack, s: number): number {
+  if (s <= t.from || s >= t.to) return 0
+  const k = Math.sin((Math.PI * (s - t.from)) / (t.to - t.from))
+  return -t.side * t.bulge * k * k
+}
+
+/**
+ * Centre of a dirt track at `s`, measured from the highway's centre line like everything else, or
+ * null outside its length. The track itself runs straight; the number grows because the highway
+ * bends away from it.
+ */
 export function trackLat(t: DirtTrack, s: number): number | null {
   if (s < t.from || s > t.to) return null
-  const k = Math.min(smooth((s - t.from) / DIRT.easeLength), smooth((t.to - s) / DIRT.easeLength))
-  return t.side * (DIRT.startLat + (DIRT.offset - DIRT.startLat) * k)
+  return t.side * DIRT.startLat - bulgeOf(t, s)
 }
+
+/** How fast a track's centre moves sideways, relative to the highway, per metre travelled. */
+export const trackSlope = (t: DirtTrack, s: number) =>
+  ((trackLat(t, Math.min(t.to, s + 1)) as number) - (trackLat(t, Math.max(t.from, s - 1)) as number)) / 2
+
+/** How sharply the highway's swing round a shortcut bends at `s`: the part of the road's bend a dirt road does not share. */
+export const bulgeBend = (t: DirtTrack, s: number) => (bulgeOf(t, s + 2) - 2 * bulgeOf(t, s) + bulgeOf(t, s - 2)) / 4
 
 /** The dirt track whose length covers `s`, if there is one. */
 export function trackAt(s: number): DirtTrack | null {
@@ -96,22 +119,16 @@ export function trackAt(s: number): DirtTrack | null {
 }
 
 /**
- * How firmly a point is on a dirt track, 0 to 1: 0 on the road or in the
- * fields, 1 on the track once it has pulled clear of the road.
+ * How much of a car's speed carries it along the highway at `s`. 1 everywhere except round a
+ * shortcut's bend, where the highway is the long way: a car on it covers less ground towards the
+ * county line than one going straight across.
  */
-export function onDirt(s: number, lat: number): number {
+export function roadPace(s: number): number {
   const t = trackAt(s)
-  if (!t) return 0
-  const centre = trackLat(t, s) as number
-  if (Math.abs(lat - centre) > DIRT.halfWidth) return 0
-  return smooth((Math.abs(centre) - ROAD_HALF) / (DIRT.offset - ROAD_HALF - 2))
-}
-
-/** How far out a car can get at `s` on the side `lat` is on: further where a dirt track runs. */
-export function latLimit(s: number, lat: number): number {
-  const t = trackAt(s)
-  if (!t || Math.sign(lat) !== t.side) return LAT_LIMIT
-  return Math.max(LAT_LIMIT, Math.abs(trackLat(t, s) as number) + DIRT.halfWidth + 2.5)
+  if (!t) return 1
+  const road = dcx(s)
+  const straight = road - (bulgeOf(t, s + 1) - bulgeOf(t, s - 1)) / 2
+  return Math.min(1, Math.sqrt(1 + straight * straight) / Math.sqrt(1 + road * road))
 }
 
 function buildScenery(seed: number, tracks: DirtTrack[]): Scenery {
@@ -178,7 +195,9 @@ export function makeCourse(seed: number): Course {
   const landPhase = R() * 400
   const scenerySeed = Math.floor(R() * 0x7fffffff) || 1
   const side = (): 1 | -1 => (R() < 0.5 ? -1 : 1)
-  const track = (from: number, length: number): DirtTrack => ({ from: Math.round(from), to: Math.round(from + length), side: side() })
+  const track = (from: number, length: number): DirtTrack => ({
+    from: Math.round(from), to: Math.round(from + length), side: side(), bulge: Math.round(length * (0.27 + R() * 0.04)),
+  })
 
   // Ease the bends until none is much sharper than the classic road's worst.
   const shape = (c: Wave) => (q: number) => smooth(q / 120) * wave(c, q)
@@ -195,20 +214,20 @@ export function makeCourse(seed: number): Course {
   const tracks: DirtTrack[] = []
   const layout = R()
   if (layout < 0.25) {
-    // A dirt road, then the river.
-    tracks.push(track(240 + R() * 30, 280 + R() * 40))
-    jumpLip = onJoint(720 + R() * 90)
+    // A shortcut, then the river.
+    tracks.push(track(300 + R() * 30, 270 + R() * 40))
+    jumpLip = onJoint(740 + R() * 70)
   } else if (layout < 0.5) {
-    // The river, then a dirt road.
-    jumpLip = onJoint(400 + R() * 60)
-    tracks.push(track(jumpLip + 100 + R() * 40, 290 + R() * 60))
+    // The river, then a shortcut.
+    jumpLip = onJoint(400 + R() * 50)
+    tracks.push(track(jumpLip + 110 + R() * 30, 270 + R() * 50))
   } else if (layout < 0.7) {
     jumpLip = onJoint(450 + R() * 330)
   } else if (layout < 0.85) {
-    tracks.push(track(280 + R() * 250, 300 + R() * 100))
+    tracks.push(track(320 + R() * 300, 280 + R() * 60))
   } else {
-    tracks.push(track(240 + R() * 30, 280 + R() * 30))
-    tracks.push(track(640 + R() * 40, 290 + R() * 50))
+    tracks.push(track(300 + R() * 20, 250 + R() * 20))
+    tracks.push(track(660 + R() * 30, 260 + R() * 30))
   }
   return { seed, curve, hill, landPhase, scenerySeed, jumpLip, tracks, scenery: buildScenery(scenerySeed, tracks) }
 }
@@ -239,20 +258,33 @@ export function useCourse(course: Course): void {
 }
 export const currentCourse = (): Course => active
 
-/** Sideways position of the centre line. Straight at the stop, winding after it. */
-export const cx = (s: number) => smooth(s / 120) * wave(active.curve, s)
+/** Sideways position of the centre line. Straight at the stop, winding after it, and swinging wide round each shortcut. */
+export function cx(s: number): number {
+  let x = smooth(s / 120) * wave(active.curve, s)
+  for (const t of active.tracks) x += bulgeOf(t, s)
+  return x
+}
 /** Height of the road surface. */
 export const hy = (s: number) => wave(active.hill, s)
 export const dcx = (s: number) => (cx(s + 1) - cx(s - 1)) / 2
 export const dhy = (s: number) => (hy(s + 1) - hy(s - 1)) / 2
 export const ddcx = (s: number) => (cx(s + 2) - 2 * cx(s) + cx(s - 2)) / 4
 
-/** Height of the land at any point; equal to the road height near the road. */
+/** Height of the land at any point; equal to the road height near the road, and levelled where a dirt road runs. */
 export function ground(s: number, lat: number): number {
   const a = Math.abs(lat)
   const t = smooth((a - 7) / 30)
   const q = s + active.landPhase
   const n = Math.sin(q * 0.021 + lat * 0.05) * 3 + Math.sin(q * 0.047 - lat * 0.031 + 2) * 2 + Math.sin(lat * 0.09 + q * 0.013) * 2.5
   const far = smooth((a - 60) / 90) * 16 * (0.65 + 0.35 * Math.sin(q * 0.011 + (lat > 0 ? 1 : 4)))
-  return hy(s) + t * n * 0.6 + far
+  const natural = hy(s) + t * n * 0.6 + far
+  const track = active.tracks.length ? trackAt(s) : null
+  if (!track) return natural
+  // A dirt road has a bed cut for it: nearly level across, with ruts and humps along it.
+  const off = Math.abs(lat - (trackLat(track, s) as number))
+  const w = 1 - smooth((off - 5) / 16)
+  if (w <= 0) return natural
+  const ends = Math.min(smooth((s - track.from) / 40), smooth((track.to - s) / 40))
+  const bed = hy(s) + 0.35 * Math.sin(s / 7.5) * ends
+  return natural + (bed - natural) * w
 }
