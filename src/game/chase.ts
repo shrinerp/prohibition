@@ -26,9 +26,9 @@ export const CHASE = {
    * speed. Police are matched to what they chase, so every vehicle faces the same
    * pressure and a faster one is not an easier escape.
    */
-  policeSpeedShare: 0.8,
-  /** Share gained per point of heat. At 100 heat police reach 98% of the vehicle's empty top speed. */
-  policeSharePerHeat: 0.0018,
+  policeSpeedShare: 0.84,
+  /** Share gained per point of heat. At 100 heat police reach 99% of the vehicle's empty top speed. */
+  policeSharePerHeat: 0.0015,
   /** Heat added by escaping in a chase. The dice give +5; a chase is won far more often, so it costs more. */
   escapeHeat: 10,
   /** Longest run the server will believe, in seconds. */

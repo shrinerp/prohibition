@@ -2,13 +2,15 @@
 
 How hard the chase is meant to be, the numbers that make it so, and how to re-measure after changing one. Written for issue #152.
 
-**Read this first:** every figure here comes from scripted drivers (`tests/helpers/chaseDrivers.ts`), not from people. The drivers are consistent in a way players are not, so treat the rates as a guide to shape — which vehicle, load and heat are harder — and expect real players to land lower. No human playtest has been done on these values.
+**Read this first:** every figure here comes from scripted drivers (`tests/helpers/chaseDrivers.ts`), not from people. Treat the rates as a guide to shape — which vehicle, load and heat are harder — not as predictions.
+
+The scripted drivers have been wrong once already. The first tuning was played on staging and found too easy: the player outran the police, who kept wrecking themselves in traffic. The drivers had not shown that. Police were then made slightly faster and taught to steer around traffic; the figures below are from after that change, and it has not been played since.
 
 ## Design
 
-- **Police are matched to the vehicle.** Their top speed is a share of the fleeing vehicle's own empty top speed: 80% at zero heat, rising to 98% at 100 heat. A faster vehicle is not an easier escape; every vehicle faces the same pressure.
-- **Cargo is the price of running.** A full load cuts top speed to 82%, so from about heat 11 upward police are faster than a fully loaded vehicle. Dumping crates makes the vehicle faster and knocks out the police car that hits them. Escaping at high heat means choosing how much to throw away.
-- **Mistakes add up.** Police sit about 12 m behind for the whole chase, so every crash puts one on the bumper. The meter takes 6 seconds to empty, so two crashes close together are usually the end.
+- **Police are matched to the vehicle.** Their top speed is a share of the fleeing vehicle's own empty top speed: 84% at zero heat, rising to 99% at 100 heat. A faster vehicle is not an easier escape; every vehicle faces the same pressure.
+- **Cargo is the price of running.** A full load cuts top speed to 82%, so police are faster than a fully loaded vehicle at any heat — only just at zero heat, where a half load still outruns them. Dumping crates makes the vehicle faster and knocks out the police car that hits them. Escaping at high heat means choosing how much to throw away.
+- **Mistakes add up.** Police sit about 12 m behind for the whole chase and steer around traffic, so every crash puts one on the bumper. With two or three cars chasing, the ones on the flanks can still be led into traffic. The meter takes 6 seconds to empty, so two crashes close together are usually the end.
 - **The road has to be driven.** Bends push the car outward hard enough that an unsteered car leaves the road, the verge costs 60% of top speed, and police follow onto it.
 
 ## Targets
@@ -16,10 +18,10 @@ How hard the chase is meant to be, the numbers that make it so, and how to re-me
 | Driver | Low heat (under 35) | Mid heat (35–69) | High heat (70+) |
 |---|---|---|---|
 | Does not steer | 0% | 0% | 0% |
-| Clean driving, empty vehicle | 90%+ | 90%+ | 90%+ |
-| Careful with a full load (dumps only when nearly caught) | 90%+, almost nothing lost | 75–95% | 20–80% |
-| Dumps freely with a full load | 90%+ | 90%+ (truck 50%+) | 90%+ (truck 40%+), losing a quarter to half the load |
-| Novice, any load | 80%+ | 50–90% | 15–70% (truck under 20%) |
+| Clean driving, empty vehicle | 95%+ | 90%+ | 85%+ |
+| Careful with a full load (dumps only when nearly caught) | 95%+, a crate or two lost | 65–85% | 15–70% (truck lower) |
+| Dumps freely with a full load | 95%+ | 65%+ (truck 45%+) | 60%+ (truck 35%+), losing a third to a half of the load |
+| Novice, any load | 55%+ | 15–75% | 5–55% (truck under 10%) |
 
 Per vehicle, the aim is the same rates for all four. The truck is the exception at mid and high heat: it needs many more crates thrown to gain the same speed, so a loaded truck is the hardest thing to get away in.
 
@@ -31,27 +33,28 @@ Escape % at empty / half / full load, small and major cities pooled, 50 chases p
 
 | Vehicle | Heat | Does not steer | Novice | Careful | Dumps freely |
 |---|---|---|---|---|---|
-| Workhorse (16) | 10 | 0 / 0 / 0 | 84 / 100 / 100 | 100 / 100 / 100 (0.1) | 100 / 100 / 100 (3.5) |
-| | 45 | 0 / 0 / 0 | 58 / 78 / 76 | 100 / 100 / 92 (2.0) | 100 / 100 / 98 (4.0) |
-| | 85 | 0 / 0 / 0 | 32 / 38 / 20 | 100 / 90 / 54 (4.8) | 100 / 100 / 92 (4.7) |
-| | 100 | 0 / 0 / 0 | 30 / 38 / 28 | 100 / 62 / 46 (4.9) | 100 / 96 / 96 (4.3) |
-| Roadster (10) | 10 | 0 / 0 / 0 | 96 / 98 / 100 | 100 / 100 / 100 (0.1) | 100 / 100 / 100 (3.4) |
-| | 45 | 0 / 0 / 0 | 80 / 78 / 74 | 100 / 100 / 84 (2.3) | 100 / 100 / 100 (3.5) |
-| | 85 | 0 / 0 / 0 | 40 / 56 / 30 | 94 / 98 / 52 (4.5) | 94 / 100 / 98 (4.0) |
-| | 100 | 0 / 0 / 0 | 44 / 52 / 30 | 96 / 94 / 54 (4.2) | 96 / 100 / 96 (4.0) |
-| Truck (28) | 10 | 0 / 0 / 0 | 94 / 100 / 98 | 100 / 100 / 100 (1.7) | 100 / 100 / 100 (6.2) |
-| | 45 | 0 / 0 / 0 | 58 / 66 / 50 | 98 / 90 / 78 (4.4) | 98 / 94 / 54 (8.9) |
-| | 85 | 0 / 0 / 0 | 18 / 4 / 2 | 98 / 60 / 22 (6.7) | 98 / 90 / 46 (11.9) |
-| | 100 | 0 / 0 / 0 | 14 / 8 / 2 | 98 / 52 / 28 (6.7) | 98 / 92 / 44 (12.2) |
-| Whiskey Runner (6) | 10 | 0 / 0 / 0 | 96 / 100 / 100 | 100 / 100 / 100 (0.0) | 100 / 100 / 100 (2.1) |
-| | 45 | 0 / 0 / 0 | 84 / 86 / 60 | 100 / 100 / 82 (1.4) | 100 / 100 / 100 (2.1) |
-| | 85 | 0 / 0 / 0 | 36 / 64 / 52 | 98 / 74 / 76 (1.8) | 98 / 98 / 100 (2.1) |
-| | 100 | 0 / 0 / 0 | 38 / 66 / 46 | 98 / 70 / 82 (1.6) | 98 / 88 / 100 (2.1) |
+| Workhorse (16) | 10 | 0 / 0 / 0 | 58 / 100 / 90 | 100 / 100 / 98 (2.1) | 100 / 100 / 100 (3.9) |
+|  | 45 | 0 / 0 / 0 | 16 / 70 / 60 | 96 / 100 / 78 (3.3) | 96 / 100 / 68 (7.2) |
+|  | 85 | 0 / 0 / 0 | 10 / 32 / 20 | 98 / 48 / 32 (6.3) | 98 / 82 / 64 (7.6) |
+|  | 100 | 0 / 0 / 0 | 14 / 24 / 12 | 98 / 48 / 26 (6.9) | 98 / 86 / 64 (7.7) |
+| Roadster (10) | 10 | 0 / 0 / 0 | 78 / 98 / 88 | 100 / 100 / 98 (1.2) | 100 / 100 / 100 (3.9) |
+|  | 45 | 0 / 0 / 0 | 32 / 68 / 66 | 94 / 98 / 78 (3.3) | 94 / 100 / 90 (4.9) |
+|  | 85 | 0 / 0 / 0 | 18 / 40 / 22 | 94 / 82 / 20 (6.1) | 94 / 96 / 86 (5.7) |
+|  | 100 | 0 / 0 / 0 | 16 / 52 / 22 | 94 / 70 / 34 (5.8) | 94 / 90 / 82 (6.0) |
+| Truck (28) | 10 | 0 / 0 / 0 | 88 / 100 / 100 | 100 / 100 / 100 (3.1) | 100 / 100 / 100 (6.8) |
+|  | 45 | 0 / 0 / 0 | 32 / 54 / 34 | 94 / 88 / 68 (5.9) | 94 / 94 / 46 (10.8) |
+|  | 85 | 0 / 0 / 0 | 6 / 6 / 0 | 88 / 38 / 16 (7.2) | 88 / 70 / 36 (12.1) |
+|  | 100 | 0 / 0 / 0 | 8 / 4 / 0 | 88 / 30 / 6 (7.5) | 88 / 70 / 36 (11.4) |
+| Whiskey Runner (6) | 10 | 0 / 0 / 0 | 66 / 100 / 96 | 100 / 100 / 100 (1.0) | 100 / 100 / 100 (2.1) |
+|  | 45 | 0 / 0 / 0 | 38 / 64 / 72 | 98 / 98 / 84 (1.8) | 98 / 100 / 98 (2.8) |
+|  | 85 | 0 / 0 / 0 | 12 / 52 / 46 | 96 / 88 / 66 (2.7) | 96 / 100 / 78 (3.2) |
+|  | 100 | 0 / 0 / 0 | 6 / 40 / 38 | 96 / 90 / 72 (2.4) | 96 / 64 / 84 (2.9) |
 
-Where the measurements miss the targets:
+Things the table shows that are not intended:
 
-- **Loaded truck at high heat** is below the other vehicles (46% dumping freely, against 92–100%). Left as is: closing the gap needs a rule change, such as the truck throwing two crates at a time, rather than a constant.
-- **Truck dumping freely at mid heat** (54% at full load) does worse than driving carefully (78%). The scripted driver throws crates before it needs to; a person would not.
+- **Loaded truck at high heat** is below the other vehicles (36% dumping freely, against 64–86%). Left as is: closing the gap needs a rule change, such as the truck throwing two crates at a time, rather than a constant.
+- **An empty vehicle is harder for a novice than a half-loaded one** (for example 16% against 70% for the Workhorse at heat 45). With nothing to throw, a weak driver has no way to shake a police car off after a crash.
+- **Dumping freely sometimes does worse than driving carefully** at mid heat (Workhorse and truck, full load). The scripted driver throws crates before it needs to; a person would not.
 - **Heat 85 and heat 100 play almost the same.** Most of the difficulty arrives with the third police car at 70.
 
 ## Decisions
@@ -66,7 +69,8 @@ Speeds live in `src/game/chase.ts` (`CHASE`) and are copied in `src/frontend/src
 
 | Constant | Was | Now | Why |
 |---|---|---|---|
-| Police speed | 23 m/s + 0.06 per heat, for every vehicle | 80% of the vehicle's empty top speed + 0.18 points per heat | A Whiskey Runner used to outrun police without steering; an empty truck could not escape at high heat |
+| Police speed | 23 m/s + 0.06 per heat, for every vehicle | 84% of the vehicle's empty top speed + 0.15 points per heat (first tuned to 80% + 0.18) | A Whiskey Runner used to outrun police without steering; an empty truck could not escape at high heat. Raised after play on staging found police too slow |
+| Police and traffic | Dodged only a car dead ahead within 18 m | Look 0.9 s ahead and take the nearest clear line (`copLookAheadSeconds`) | Police wrecked themselves in traffic once or twice a chase, so they were rarely close |
 | `fullLoadPenalty` | 16%, plus 0.2% per unit | 18%, no per-unit part | The per-unit part punished the truck twice |
 | `escapeHeat` | 5 (shared with the dice) | 10 | See Decisions |
 | `catchUpGap` | 70 m | 12 m | Police hung back out of reach, so crashes cost nothing |
@@ -87,6 +91,6 @@ CHASE_REPORT=1 npx vitest run tests/chaseBalance.test.ts   # prints the table ab
 
 ## Still to do
 
-- Play it. Bends are stronger and police sit closer than in anything a person has driven so far; whether that feels fair or frantic is unknown.
+- Play it again. The faster, traffic-aware police have not been driven by a person.
 - Check the rates against real results once players have used it, and retune from those.
 - Character-class effects on the chase are not implemented.

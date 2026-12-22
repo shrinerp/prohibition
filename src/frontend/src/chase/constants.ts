@@ -29,8 +29,8 @@ export const CHASE = {
   baseSpeed: 27,
   speedExponent: 0.6,
   fullLoadPenalty: 0.18,
-  policeSpeedShare: 0.8,
-  policeSharePerHeat: 0.0018,
+  policeSpeedShare: 0.84,
+  policeSharePerHeat: 0.0015,
   escapeHeat: 10,
   maxSeconds: 600,
   startGraceSeconds: 45,
@@ -65,6 +65,8 @@ export const CHASE_SIM = {
   catchUpBoost: 6,
   /** How hard a bend pushes the car outward. High enough that an unsteered car leaves the road. */
   curvePush: 3,
+  /** How many seconds ahead police watch for traffic to steer around. */
+  copLookAheadSeconds: 0.9,
   /** Seconds between crates when dumping. */
   dumpCooldown: 0.25,
 } as const

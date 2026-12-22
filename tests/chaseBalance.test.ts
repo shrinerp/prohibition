@@ -33,11 +33,11 @@ describe('chase balance', () => {
     }
   })
 
-  it('a full load can be driven away at low heat with next to nothing lost', () => {
+  it('a full load can be driven away at low heat for the price of a crate or two', () => {
     for (const vehicle of VEHICLE_IDS) {
       const r = escapeRate({ vehicle, cargo: full(vehicle), heat: 10, populationTier: 'medium' }, drive(SKILLS.good), 6)
       expect(r.escapeRate, vehicle).toBeGreaterThanOrEqual(5 / 6)
-      expect(r.cratesLost / full(vehicle), vehicle).toBeLessThan(0.15)
+      expect(r.cratesLost, vehicle).toBeLessThanOrEqual(Math.max(1.5, full(vehicle) * 0.2))
     }
   })
 

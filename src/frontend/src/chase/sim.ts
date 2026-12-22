@@ -82,6 +82,9 @@ export interface ChaseSim {
 }
 
 const TRAFFIC_COLORS = 7
+/** Lines a police car can take to get round traffic, and how far from a car's centre counts as clear. */
+const COP_LINES = [0, 2.5, -2.5, 4.7, -4.7]
+const COP_CLEARANCE = 2.1
 
 export function createChase(params: ChaseParams): ChaseSim {
   const vehicle = CHASE_VEHICLES[params.vehicle] ? params.vehicle : FALLBACK_VEHICLE
@@ -224,9 +227,26 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       if (gap < 0.5) target = Math.min(target, P.v)          // hold alongside rather than overtake
       c.v += clamp(target - c.v, -16 * dt, 6 * dt)
       let wantLat = gap < 30 ? P.lat + c.slot : c.lat
+      // Steer around traffic. Oncoming cars close much faster than ones going the same way, so
+      // how far ahead counts depends on the closing speed. Of the lines that are clear, take
+      // the one nearest to where this car wants to be.
+      let blocked = false
+      const ahead: TrafficCar[] = []
       for (const t of sim.traffic) {
+        if (t.wreck) continue
         const d = t.s - c.s
-        if (!t.wreck && d > 0 && d < 18 && Math.abs(t.lat - c.lat) < 2.1) { wantLat = t.lat > 0 ? -2.5 : 2.5; break }
+        if (d < -4 || d > Math.max(18, (c.v - t.v) * T.copLookAheadSeconds)) continue
+        ahead.push(t)
+        if (Math.abs(t.lat - wantLat) < COP_CLEARANCE || Math.abs(t.lat - c.lat) < COP_CLEARANCE) blocked = true
+      }
+      if (blocked) {
+        let best = c.lat, bestCost = Infinity
+        for (const line of COP_LINES) {
+          if (ahead.some(t => Math.abs(t.lat - line) < COP_CLEARANCE)) continue
+          const cost = Math.abs(line - wantLat)
+          if (cost < bestCost) { bestCost = cost; best = line }
+        }
+        wantLat = best
       }
       wantLat = clamp(wantLat, -T.copLatLimit, T.copLatLimit)
       c.lat += clamp(wantLat - c.lat, -5.5 * dt, 5.5 * dt)
