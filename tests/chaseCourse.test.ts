@@ -99,7 +99,9 @@ describe('courses', () => {
     sim.cops.length = 0
     const d = skilledDriver(SKILLS.good, 5)
     const events: ChaseEvent[] = []
-    while (sim.status === 'running' && sim.time < 120) { events.push(...stepChase(sim, d(sim), CHASE_STEP)); expect(sim.player.y).toBe(0) }
+    let leftRoad = false
+    while (sim.status === 'running' && sim.time < 120) { events.push(...stepChase(sim, d(sim), CHASE_STEP)); if (sim.player.y !== 0) leftRoad = true }
+    expect(leftRoad).toBe(false)
     expect(events.some(e => e.type === 'jump_ahead' || e.type === 'airborne')).toBe(false)
     expect(sim.status).toBe('escaped')
   })
