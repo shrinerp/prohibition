@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import {
   ARCADE, ARCADE_VEHICLES, applyLeg, isBetter, legHeat, legSetup, legTier, loadBests, narrate, narrationKind, newRun, newRunSeed, recordRun,
@@ -185,8 +186,9 @@ describe('arcade stops', async () => {
         expect(line.ask.length).toBeGreaterThan(8)
         expect(line.reply.length).toBeGreaterThan(30)
       }
-      // No portrait is named until its file is in the repo.
-      if (stop.portrait) expect(stop.portrait).toMatch(/^\/characters\/stops\/[a-z_]+\.(jpg|webp|png)$/)
+      // A portrait that is named must be a file the site serves.
+      expect(stop.portrait, stop.id).toMatch(/^\/characters\/stops\/[a-z_]+\.jpg$/)
+      expect(existsSync(`src/frontend/public${stop.portrait}`), stop.portrait).toBe(true)
     }
   })
 

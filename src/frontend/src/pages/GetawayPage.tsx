@@ -219,7 +219,7 @@ export default function GetawayPage() {
               <div className="space-y-2.5" aria-live="polite">
                 <div className="flex items-start gap-3">
                   {stop.portrait && (
-                    <img src={stop.portrait} alt={stop.speaker} className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg object-cover border border-stone-700 shrink-0" />
+                    <img src={stop.portrait} alt={stop.speaker} loading="lazy" className="w-24 h-24 sm:w-40 sm:h-40 rounded-lg object-cover border border-stone-700 shadow-lg shrink-0" />
                   )}
                   <Said who={stop.speaker} text={stop.greeting} />
                 </div>

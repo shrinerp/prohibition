@@ -48,6 +48,7 @@ export const STOPS: Stop[] = [
     id: 'madam',
     place: "Miss Opal's, above the feed store",
     speaker: 'Miss Opal',
+    portrait: '/characters/stops/madam.jpg',
     scene: "The piano is out of tune and nobody is listening to it. Miss Opal's girls know every deputy in three counties by his first name and his worst habit, and Opal sells that as readily as anything else in the house.",
     greeting: "Wipe your boots. You're one of the drivers. I can smell the road on you, and the fear. Sit. Nobody here bites unless it's paid for.",
     talk: [
@@ -71,6 +72,7 @@ export const STOPS: Stop[] = [
     id: 'deputy',
     place: 'The county line, one lantern',
     speaker: 'Deputy Voss',
+    portrait: '/characters/stops/deputy.jpg',
     scene: "Deputy Voss is leaning on a patrol car with the engine off. He doesn't reach for his gun. He reaches for his notebook, which is worse. \"Road tax,\" he says. \"Voluntary.\"",
     greeting: "Evening. Nice night for a drive. Heavy on the springs, aren't you? No, don't get out. I do my best talking through a window.",
     talk: [
@@ -92,6 +94,7 @@ export const STOPS: Stop[] = [
     id: 'chemist',
     place: 'A barn that smells of varnish',
     speaker: 'The Chemist',
+    portrait: '/characters/stops/chemist.jpg',
     scene: "The man they call the Chemist was a pharmacist until the inquest. He can turn one barrel into two with wood alcohol and burnt sugar. \"Nine times in ten nobody goes blind,\" he says, wiping his hands.",
     greeting: "Don't touch that drum. Or do, I'm not your mother. You'll want to hear the offer, they all want to hear the offer.",
     talk: [
@@ -113,6 +116,7 @@ export const STOPS: Stop[] = [
     id: 'undertaker',
     place: 'Pruitt & Sons, Funeral Directors',
     speaker: 'Mr. Pruitt',
+    portrait: '/characters/stops/undertaker.jpg',
     scene: "Old Pruitt has a hearse, a clean licence, and a customer the Outfit would like moved without a death certificate. \"Nobody stops a funeral,\" he says. \"Nobody looks in the box.\"",
     greeting: "Come in, come in, mind the trestle. Don't be squeamish. They're the only clients I have who never complain. I have a proposition, and a gentleman in the cold room who's in no hurry.",
     talk: [
@@ -136,6 +140,7 @@ export const STOPS: Stop[] = [
     id: 'collector',
     place: 'A diner with one customer',
     speaker: 'The collector',
+    portrait: '/characters/stops/collector.jpg',
     scene: "He has a clean collar, a newspaper, and a razor he keeps on the table like cutlery. He works for the people you buy from. \"You've had a good night,\" he says. \"We've had a good night.\"",
     greeting: "Sit down. Have the pie, it's the only thing here that won't hurt you. I'll be brief. I'm always brief.",
     talk: [
@@ -157,6 +162,7 @@ export const STOPS: Stop[] = [
     id: 'revival',
     place: 'A tent revival, by lamplight',
     speaker: 'Reverend Hale',
+    portrait: '/characters/stops/revival.jpg',
     scene: "Reverend Hale has four hundred souls weeping in a field and a thirst nobody in the tent knows about. He has also, as it happens, a sermon ready about the sheriff's wife.",
     greeting: "Brother! You come in the dark like Nicodemus. Step behind the canvas, out of the light. The Lord sees us, but the deacons needn't.",
     talk: [
@@ -180,6 +186,7 @@ export const STOPS: Stop[] = [
     id: 'widow',
     place: "Mrs. Kowalski's kitchen",
     speaker: 'Mrs. Kowalski',
+    portrait: '/characters/stops/widow.jpg',
     scene: "Her husband drove for the Outfit until he drove into a river with his hands tied. She runs a blind pig out of the kitchen now, feeds six children on it, and wants credit you both know she can't cover.",
     greeting: "You're the new driver. Sit, you look hungry. Don't mind the children, they know not to see things. I'll ask you plainly, because I've no time to ask any other way.",
     talk: [
