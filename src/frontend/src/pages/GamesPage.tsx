@@ -387,13 +387,13 @@ export default function GamesPage() {
           {/* Active games */}
           <div className="bg-stone-900 border border-stone-700 rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b border-stone-800">
-              <p className="text-xs text-stone-500 uppercase tracking-widest font-bold">Your Games</p>
+              <p className="text-xs text-stone-300 uppercase tracking-widest font-bold">Your Games</p>
             </div>
             {loading && (
-              <p className="px-4 py-3 text-stone-700 text-xs italic">Loading…</p>
+              <p className="px-4 py-3 text-stone-400 text-xs italic">Loading…</p>
             )}
             {!loading && activeGames.length === 0 && (
-              <p className="px-4 py-3 text-stone-700 text-xs italic">No active games — start one on the left.</p>
+              <p className="px-4 py-3 text-stone-400 text-xs italic">No active games — start one on the left.</p>
             )}
             {!loading && activeGames.map(g => (
               <button
@@ -476,11 +476,11 @@ export default function GamesPage() {
                       <p className="text-sm font-semibold text-stone-400 truncate">
                         {g.game_name ?? getSeasonLabel(g.current_season, g.total_seasons)}
                       </p>
-                      <p className="text-xs text-stone-700 mt-0.5">
+                      <p className="text-xs text-stone-500 mt-0.5">
                         Ended · {getSeasonLabel(g.current_season, g.total_seasons)}
                       </p>
                     </div>
-                    <span className="text-xs text-stone-700 group-hover:text-amber-700 transition shrink-0">Results →</span>
+                    <span className="text-xs text-stone-500 group-hover:text-amber-500 transition shrink-0">Results →</span>
                   </div>
                 </button>
               ))}

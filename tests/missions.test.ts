@@ -29,29 +29,29 @@ describe('MISSION_CARDS', () => {
 
   it('easy rewards are in the easy range', () => {
     for (const card of MISSION_CARDS.filter(c => c.tier === 'easy')) {
-      expect(card.reward).toBeGreaterThanOrEqual(50)
-      expect(card.reward).toBeLessThanOrEqual(200)
+      expect(card.reward).toBeGreaterThanOrEqual(63)
+      expect(card.reward).toBeLessThanOrEqual(250)
     }
   })
 
-  it('medium rewards are 213–425', () => {
+  it('medium rewards are 266–531', () => {
     for (const card of MISSION_CARDS.filter(c => c.tier === 'medium')) {
-      expect(card.reward).toBeGreaterThanOrEqual(213)
-      expect(card.reward).toBeLessThanOrEqual(425)
+      expect(card.reward).toBeGreaterThanOrEqual(266)
+      expect(card.reward).toBeLessThanOrEqual(531)
     }
   })
 
-  it('hard rewards are 525–875', () => {
+  it('hard rewards are 656–1094', () => {
     for (const card of MISSION_CARDS.filter(c => c.tier === 'hard')) {
-      expect(card.reward).toBeGreaterThanOrEqual(525)
-      expect(card.reward).toBeLessThanOrEqual(875)
+      expect(card.reward).toBeGreaterThanOrEqual(656)
+      expect(card.reward).toBeLessThanOrEqual(1094)
     }
   })
 
-  it('legendary rewards are 1050–1575', () => {
+  it('legendary rewards are 1313–1969', () => {
     for (const card of MISSION_CARDS.filter(c => c.tier === 'legendary')) {
-      expect(card.reward).toBeGreaterThanOrEqual(1050)
-      expect(card.reward).toBeLessThanOrEqual(1575)
+      expect(card.reward).toBeGreaterThanOrEqual(1313)
+      expect(card.reward).toBeLessThanOrEqual(1969)
     }
   })
 
@@ -141,12 +141,12 @@ describe('checkAndCompleteMissions()', () => {
   })
 
   it('completes a cash_gte mission when cash meets target', async () => {
-    // Card 1: cash_gte target 500, reward 50
+    // Card 1: cash_gte target 500, reward 63
     const db = makeDb([{ id: 10, card_id: 1, progress: '{}' }]) as unknown as D1Database
     const snap: MissionSnapshot = { ...baseSnapshot, cash: 600 }
     const result = await checkAndCompleteMissions(db, 'game1', 1, 1, snap)
     expect(result.completedCardIds).toContain(1)
-    expect(result.totalReward).toBe(50)
+    expect(result.totalReward).toBe(63)
   })
 
   it('does not complete cash_gte mission when cash below target', async () => {

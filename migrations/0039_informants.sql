@@ -1,7 +1,7 @@
 -- Snitch mechanic: informants placed by snitches in cities to detect player movements
 CREATE TABLE informants (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  game_id    INTEGER NOT NULL,
+  game_id    TEXT NOT NULL,
   snitch_id  INTEGER NOT NULL,
   city_id    INTEGER,
   placed_at  INTEGER,

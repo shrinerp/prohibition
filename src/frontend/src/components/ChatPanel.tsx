@@ -317,10 +317,10 @@ export default function ChatPanel({ gameId, myTurnOrder, players, playerColors, 
         )}
       </button>
 
-      {/* Dropdown panel */}
+      {/* Dropdown panel — anchored to bottom of map */}
       {open && !fullscreen && (
-        <div className="fixed top-11 right-2 w-80 z-40 bg-stone-900 border border-stone-700 rounded-lg shadow-2xl flex flex-col"
-          style={{ maxHeight: 'calc(100vh - 56px)' }}>
+        <div className="fixed bottom-4 right-2 w-80 z-40 bg-stone-900 border border-stone-700 rounded-lg shadow-2xl flex flex-col"
+          style={{ maxHeight: 'calc(100vh - 80px)' }}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-stone-700 flex-shrink-0">
             <span className="text-xs text-stone-400 uppercase tracking-wider font-semibold">Chat</span>
             <div className="flex items-center gap-1">

@@ -40,10 +40,10 @@ export default function PoliceDialog({
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/80" />
 
-      <div className="relative bg-stone-900 border-2 border-red-800 rounded-lg shadow-2xl w-96 flex flex-col animate-pulse-once">
+      <div className="relative bg-stone-900 border-2 border-red-800 rounded-lg shadow-2xl w-full max-w-sm mx-4 flex flex-col max-h-[90dvh] overflow-y-auto animate-pulse-once">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-stone-700 text-center">
-          <p className="text-3xl mb-1">🚨</p>
+        <div className="px-5 py-3 border-b border-stone-700 text-center">
+          <p className="text-2xl mb-1">🚨</p>
           <p className="text-red-400 font-bold text-lg uppercase tracking-widest">Police Stop</p>
           <p className="text-stone-400 text-sm capitalize mt-0.5">{populationTier} city patrol</p>
         </div>
@@ -61,7 +61,7 @@ export default function PoliceDialog({
         </div>
 
         {/* Choices */}
-        <div className="p-5 space-y-3">
+        <div className="p-4 space-y-2.5">
           {/* Submit */}
           <button
             onClick={onSubmit}

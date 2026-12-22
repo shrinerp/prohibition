@@ -198,17 +198,9 @@ export default function TrapDialog({ vehicleCities, playerCash, gameId, onClose,
               {option && (
                 <div className="bg-stone-800 border border-stone-700 rounded p-3 space-y-2">
                   <label className="text-xs text-stone-400 uppercase tracking-wider block">{option.inputLabel}</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={option.inputMin}
-                      max={option.inputMax}
-                      step={option.inputStep}
-                      value={value}
-                      onChange={e => setValue(Math.min(option.inputMax, Math.max(option.inputMin, Number(e.target.value))))}
-                      className="w-24 bg-stone-700 border border-stone-600 rounded px-2 py-1 text-sm text-stone-200 focus:outline-none focus:border-amber-500 tabular-nums"
-                    />
-                    {option.type === 'financial' && (
+                  {option.type === 'financial' ? (
+                    /* Financial: slider is comfortable on mobile */
+                    <div className="space-y-1.5">
                       <input
                         type="range"
                         min={option.inputMin}
@@ -216,13 +208,31 @@ export default function TrapDialog({ vehicleCities, playerCash, gameId, onClose,
                         step={option.inputStep}
                         value={value}
                         onChange={e => setValue(Number(e.target.value))}
-                        className="flex-1 accent-amber-500"
+                        className="w-full accent-amber-500"
                       />
-                    )}
-                    {option.inputSuffix && (
-                      <span className="text-xs text-stone-500">{option.inputSuffix}</span>
-                    )}
-                  </div>
+                      <p className="text-center text-sm font-bold text-amber-300">${value.toLocaleString()}</p>
+                    </div>
+                  ) : (
+                    /* Stepped options: +/− buttons — no keyboard needed */
+                    <div className="flex items-center justify-center gap-4">
+                      <button
+                        onClick={() => setValue(v => Math.max(option.inputMin, v - option.inputStep))}
+                        disabled={value <= option.inputMin}
+                        className="w-10 h-10 rounded-full border border-stone-600 bg-stone-700 hover:bg-stone-600 disabled:opacity-30 disabled:cursor-not-allowed text-stone-200 text-lg font-bold transition flex items-center justify-center"
+                      >−</button>
+                      <span className="text-2xl font-black text-amber-300 w-12 text-center tabular-nums">
+                        {value}
+                      </span>
+                      <button
+                        onClick={() => setValue(v => Math.min(option.inputMax, v + option.inputStep))}
+                        disabled={value >= option.inputMax}
+                        className="w-10 h-10 rounded-full border border-stone-600 bg-stone-700 hover:bg-stone-600 disabled:opacity-30 disabled:cursor-not-allowed text-stone-200 text-lg font-bold transition flex items-center justify-center"
+                      >+</button>
+                      {option.inputSuffix && (
+                        <span className="text-xs text-stone-500">{option.inputSuffix}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

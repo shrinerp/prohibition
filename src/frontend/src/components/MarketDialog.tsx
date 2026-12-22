@@ -39,7 +39,7 @@ interface MarketDialogProps {
 
 /** Mirror of the backend sell multiplier logic in games.ts */
 function getSellMultiplier(characterClass: string | undefined, alcoholType: string): number {
-  if (characterClass === 'pharmacist' && alcoholType === 'whiskey') return 1.5
+  if (characterClass === 'pharmacist' && alcoholType === 'whiskey') return 1.33
   if (characterClass === 'rum_runner')  return 0.85
   if (characterClass === 'socialite')   return 1.25
   return 1.0

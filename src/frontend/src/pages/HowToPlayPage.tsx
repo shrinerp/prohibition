@@ -479,7 +479,7 @@ export default function HowToPlayPage() {
                 { name: 'The Hillbilly',             perk: '-20% still upgrade costs',               drawback: '-10% movement' },
                 { name: 'The Gangster',              perk: 'Claim cities 25% cheaper',               drawback: '+20% heat generation' },
                 { name: 'The Vixen',                 perk: 'Bribes last 6 seasons (vs 4)',            drawback: '-10% alcohol production' },
-                { name: 'The Pharmacist',            perk: 'Sell whiskey at +50% value',             drawback: 'Takeovers cost +25%' },
+                { name: 'The Pharmacist',            perk: 'Sell whiskey at +33% value',             drawback: 'Takeovers cost +25%' },
                 { name: 'The Jazz Singer',           perk: 'Passive income in large / major cities', drawback: '+15% heat generation' },
                 { name: 'The Bootlegger (Clyde)',    perk: '+2 permanent movement bonus',            drawback: '+20% heat generation' },
                 { name: 'The Socialite (Eleanor)',   perk: '+25% sell price everywhere',             drawback: '-20% alcohol production' },
@@ -505,7 +505,7 @@ export default function HowToPlayPage() {
               <div className="space-y-1.5">
                 {[
                   ['💵', 'Cash on hand'],
-                  ['⚗', 'Distillery value (50% of upgrade cost)'],
+                  ['⚗', 'Distillery value (75% of cumulative upgrade cost)'],
                   ['🏴', 'Owned cities (base value per city)'],
                   ['🚗', 'Vehicle fleet value'],
                   ['🎒', 'Cargo value (inventory × current market price)'],

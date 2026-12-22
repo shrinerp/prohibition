@@ -30,12 +30,24 @@ function upgradeCost(targetTier: number, characterClass: string): number {
   return base
 }
 
+// Mirrors server-side production modifiers
+const PROD_MULT: Record<string, number> = { union_leader: 1.2, socialite: 0.8, vixen: 0.9, npc_industrialist: 1.1 }
+const COASTAL_MULT: Record<string, number> = { rum_runner: 2.0 }
+
+function adjustedOutput(tier: number, isCoastal: boolean, characterClass: string): number {
+  const base = TIERS[tier]?.baseOutput ?? 0
+  const prod = PROD_MULT[characterClass] ?? 1.0
+  const coastal = isCoastal ? (COASTAL_MULT[characterClass] ?? 1.0) : 1.0
+  return Math.floor(base * prod * coastal)
+}
+
 interface Distillery {
   id: number
   cityId: number
   tier: number
   primaryAlcohol: string
   cityName: string
+  isCoastal: boolean
 }
 
 interface StillDialogProps {
@@ -43,7 +55,7 @@ interface StillDialogProps {
   vehicleCityIds: Set<number>
   characterClass: string
   cash: number
-  onUpgrade: (cityId: number) => void
+  onUpgrade: (cityId: number, cost: number) => void
   onClose: () => void
 }
 
@@ -125,7 +137,7 @@ export default function StillDialog({
                 {/* Stats + upgrade button */}
                 <div className="p-3 space-y-2 bg-stone-800">
                   <div className="flex justify-between text-xs text-stone-500">
-                    <span>Output: <span className="text-green-400 font-semibold">{current?.baseOutput} u/season</span></span>
+                    <span>Output: <span className="text-green-400 font-semibold">{adjustedOutput(d.tier, d.isCoastal, characterClass)} u/season</span></span>
                     <span>Heat: <span className="text-red-400">+{current?.heatPerSeason}/season</span></span>
                   </div>
                   <TierBar tier={d.tier} />
@@ -135,7 +147,7 @@ export default function StillDialog({
                   ) : (
                     <div className="space-y-1 border-t border-stone-700 pt-2">
                       <div className="flex justify-between text-xs text-stone-500">
-                        <span>After upgrade: <span className="text-green-300">{next?.baseOutput} u/season</span></span>
+                        <span>After upgrade: <span className="text-green-300">{adjustedOutput(d.tier + 1, d.isCoastal, characterClass)} u/season</span></span>
                         <span>Heat: <span className="text-red-300">+{next?.heatPerSeason}/season</span></span>
                       </div>
                       {characterClass === 'hillbilly' && (
@@ -143,7 +155,7 @@ export default function StillDialog({
                       )}
                       <button
                         disabled={!isHere || !canAfford}
-                        onClick={() => { onUpgrade(d.cityId); onClose() }}
+                        onClick={() => { onUpgrade(d.cityId, cost); onClose() }}
                         className="w-full mt-1 py-2 bg-amber-700 hover:bg-amber-600 disabled:opacity-40 text-amber-100 font-bold text-sm rounded uppercase tracking-wide transition"
                       >
                         {!isHere ? 'No car at this city' : `Upgrade — $${cost.toLocaleString()}`}

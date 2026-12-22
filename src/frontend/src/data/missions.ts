@@ -26,7 +26,7 @@ export interface MissionCardDisplay {
 export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
   // ── Easy (1–13) ────────────────────────────────────────────────────────────
   {
-    id: 1, tier: 'easy', objectiveType: 'cash_gte', params: { target: 500 }, reward: 50,
+    id: 1, tier: 'easy', objectiveType: 'cash_gte', params: { target: 5000 }, reward: 50,
     title: 'The Volstead Wager',
     flavor: '"The Act passed. The money followed."',
     historyNote: 'The Volstead Act (1919) defined "intoxicating liquors" and set enforcement rules for the 18th Amendment — inadvertently creating a vast black market.',
@@ -89,7 +89,7 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
   },
   {
-    id: 10, tier: 'easy', objectiveType: 'cities_owned_gte', params: { target: 1 }, reward: 63,
+    id: 10, tier: 'easy', objectiveType: 'cities_owned_gte', params: { target: 2 }, reward: 63,
     title: 'Home Turf',
     flavor: '"One flag. One territory. One beginning."',
     historyNote: 'Johnny Torrio methodically divided Chicago into gang territories to reduce violence — a model later adopted nationally by organized crime.',
@@ -119,7 +119,7 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
 
   // ── Medium (14–26) ──────────────────────────────────────────────────────────
   {
-    id: 14, tier: 'medium', objectiveType: 'cash_gte', params: { target: 3000 }, reward: 213,
+    id: 14, tier: 'medium', objectiveType: 'cash_gte', params: { target: 5000 }, reward: 213,
     title: 'War Chest',
     flavor: '"Three thousand keeps you liquid and dangerous."',
     historyNote: "Al Capone's Chicago operation grossed an estimated $60M/year at its peak — cash reserves that funded political campaigns and bought law enforcement wholesale.",
@@ -161,7 +161,7 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     wikiUrl: 'https://en.wikipedia.org/wiki/Bathtub_gin',
   },
   {
-    id: 20, tier: 'medium', objectiveType: 'turns_without_arrest', params: { target: 10 }, reward: 350,
+    id: 20, tier: 'medium', objectiveType: 'turns_without_arrest', params: { target: 6 }, reward: 350,
     title: 'Clean Streak',
     flavor: '"Ten seasons free — you\'re better than they think."',
     historyNote: 'Eliot Ness and his Untouchables made 1,462 arrests by refusing bribes and maintaining meticulous records, but many operators evaded them for years simply by staying unpredictable.',
@@ -226,7 +226,7 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     wikiUrl: 'https://en.wikipedia.org/wiki/Chicago_outfit',
   },
   {
-    id: 29, tier: 'hard', objectiveType: 'cities_visited', params: { target: 12 }, reward: 525,
+    id: 29, tier: 'hard', objectiveType: 'cities_visited', params: { target: 10 }, reward: 525,
     title: 'The Long Haul',
     flavor: '"Twelve stops. One operation. You know every road agent and every loose plank."',
     historyNote: 'Bootleggers essentially invented modern long-haul trucking, establishing the first reliable coast-to-coast delivery networks; some routes later became the basis for US highway planning.',
@@ -253,15 +253,9 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     historyNote: 'Rum Row was a line of ships anchored just outside US territorial waters off the Atlantic coast, openly selling to small speedboats; at its peak over 60 vessels sat waiting in the fleet.',
     wikiUrl: 'https://en.wikipedia.org/wiki/Rum_Row',
   },
+  /* id 33 deleted — IGNORE */
   {
-    id: 33, tier: 'hard', objectiveType: 'turns_without_arrest', params: { target: 20 }, reward: 875,
-    title: 'Untouchable',
-    flavor: '"Twenty seasons free. A legend walks among them."',
-    historyNote: 'Eliot Ness\'s squad was dubbed "The Untouchables" after proving they could not be bribed — but the operators they never reached ran even cleaner.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Eliot_Ness',
-  },
-  {
-    id: 34, tier: 'hard', objectiveType: 'officials_bribed', params: { target: 6 }, reward: 525,
+    id: 34, tier: 'hard', objectiveType: 'officials_bribed', params: { target: 3 }, reward: 525,
     title: 'The Fixers',
     flavor: '"Six men on the payroll. Six precincts blind."',
     historyNote: '"Big Bill" Thompson\'s 1927 campaign was openly funded by Al Capone, who reportedly spent $260,000 on the election — bribes had reached the mayor\'s office.',
@@ -346,15 +340,9 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     historyNote: 'Kentucky distillers held government permits to produce "medicinal bourbon" throughout Prohibition; six distilleries produced the only legal whiskey in the US, making Kentucky bourbon the gold standard of the era.',
     wikiUrl: 'https://en.wikipedia.org/wiki/Bourbon_whiskey',
   },
+  /* id 46 deleted — IGNORE */
   {
-    id: 46, tier: 'legendary', objectiveType: 'turns_without_arrest', params: { target: 35 }, reward: 1575,
-    title: 'Legend',
-    flavor: '"Thirty-five seasons free. They write songs about operators like you."',
-    historyNote: 'Prohibition lasted 13 years (1920–1933). The operators who survived its entire span without a federal conviction — like Moe Dalitz — emerged into the legitimate economy wealthy enough to build Las Vegas.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Moe_Dalitz',
-  },
-  {
-    id: 47, tier: 'legendary', objectiveType: 'officials_bribed', params: { target: 10 }, reward: 1225,
+    id: 47, tier: 'legendary', objectiveType: 'officials_bribed', params: { target: 5 }, reward: 1225,
     title: 'The Network',
     flavor: '"Ten men on the payroll. You own the law in three counties."',
     historyNote: "Johnny Torrio's innovation was treating corruption as a systematic business expense rather than an ad hoc payment — his budgeted bribery network made Chicago law enforcement an arm of the organization.",
@@ -467,20 +455,8 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     historyNote: 'Short jail stints were considered a business expense by professional bootleggers; many local jails served food and allowed visits from associates throughout "sentences."',
     wikiUrl: 'https://en.wikipedia.org/wiki/Prohibition_in_the_United_States',
   },
-  {
-    id: 63, tier: 'easy', objectiveType: 'vehicles_abandoned', params: { target: 1 }, reward: 63,
-    title: 'Write-Off',
-    flavor: '"It was a good car. Left it in Cincinnati."',
-    historyNote: 'Bootleggers routinely abandoned vehicles after police chases or when vehicles became liabilities — cars were often unlicensed and unregistered, making abandonment simpler than retrieval.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
-  },
-  {
-    id: 64, tier: 'easy', objectiveType: 'vehicles_broken_down', params: { target: 1 }, reward: 50,
-    title: 'Road Weary',
-    flavor: '"The roads\'ll kill a car faster than the law."',
-    historyNote: 'Rural roads during Prohibition were unpaved and poorly maintained; overloaded bootlegger vehicles suffered chronic mechanical failures from the combination of heavy loads and rough terrain.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
-  },
+  /* id 63 deleted — IGNORE */
+  /* id 64 deleted — IGNORE */
   {
     id: 65, tier: 'easy', objectiveType: 'vehicle_stationary_gte', params: { target: 2 }, reward: 50,
     title: 'Parked in Peoria',
@@ -546,14 +522,8 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     historyNote: 'Bootlegger vehicles were considered consumables — purchased cheaply, run hard, and abandoned when compromised; insurance was never an option, so operators factored vehicle loss into their margins.',
     wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
   },
-  {
-    id: 74, tier: 'medium', objectiveType: 'vehicles_broken_down', params: { target: 2 }, reward: 213,
-    title: 'Road Kill',
-    flavor: '"Two engines seized. The roads take their toll."',
-    historyNote: 'Bootleggers\' vehicles were frequently overloaded far beyond their rated capacity; a standard truck rated for 1,500 lbs might carry 3,000 lbs of whiskey, destroying suspensions and engines within months.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
-  },
-  {
+  /* id 74 deleted — IGNORE */
+{
     id: 75, tier: 'medium', objectiveType: 'vehicle_stationary_gte', params: { target: 3 }, reward: 213,
     title: 'The Long Park',
     flavor: '"Three seasons in the same alley. Some call it patience."',
@@ -618,13 +588,7 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     historyNote: 'Bootleggers developed a secondary market in stolen vehicles; cars were frequently "borrowed" for deliveries and then abandoned, with entire networks dedicated to supplying fresh transportation.',
     wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
   },
-  {
-    id: 84, tier: 'hard', objectiveType: 'vehicles_broken_down', params: { target: 3 }, reward: 525,
-    title: 'Wreck Crew',
-    flavor: '"Three engines dead. Every mechanic in the county knows your name."',
-    historyNote: 'Prohibition-era mechanics who serviced bootlegger vehicles became important underworld figures; some operated legitimate repair shops as fronts while specializing in reinforcing suspensions and hiding cargo compartments.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
-  },
+/* id 84 deleted — IGNORE */
   {
     id: 85, tier: 'hard', objectiveType: 'vehicle_stationary_gte', params: { target: 4 }, reward: 525,
     title: 'The Long Sleep',
@@ -632,13 +596,7 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     historyNote: 'Prohibition-era investigators monitored vehicle registrations and movement patterns; an unmoving vehicle was sometimes a sign of a stash house, prompting surveillance that caught many operators.',
     wikiUrl: 'https://en.wikipedia.org/wiki/Prohibition_in_the_United_States',
   },
-  {
-    id: 86, tier: 'hard', objectiveType: 'cities_visited', params: { target: 15 }, reward: 525,
-    title: 'Grand Circuit',
-    flavor: '"Fifteen cities. You know every back road and every loose plank."',
-    historyNote: 'The most sophisticated bootlegging operations mapped their routes with military precision; Roy Olmstead\'s network used coded radio broadcasts to coordinate deliveries across dozens of Puget Sound communities.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Roy_Olmstead',
-  },
+  /* id 86 deleted — IGNORE */
   {
     id: 87, tier: 'hard', objectiveType: 'total_cargo_units_gte', params: { target: 30 }, reward: 563,
     title: 'Maximum Payload',
@@ -698,26 +656,13 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     wikiUrl: 'https://en.wikipedia.org/wiki/Arnold_Rothstein',
   },
   {
-    id: 95, tier: 'legendary', objectiveType: 'times_jailed', params: { target: 5 }, reward: 1050,
-    title: 'The Recidivist',
-    flavor: '"Five stretches. The warden saved you a cell. You treat it like a hotel."',
-    historyNote: 'Some bootleggers used repeated short incarcerations strategically — time inside allowed them to network with other criminals, gather intelligence, and emerge with expanded contacts.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Prohibition_in_the_United_States',
-  },
-  {
     id: 96, tier: 'legendary', objectiveType: 'vehicles_abandoned', params: { target: 5 }, reward: 1050,
     title: 'The Crusher',
     flavor: '"Five cars left in five states. You travel lighter than most."',
     historyNote: 'The most active rum-running operations burned through vehicles at extraordinary rates; one Detroit syndicate reportedly disposed of over 200 vehicles in a single year of operation.',
     wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
   },
-  {
-    id: 97, tier: 'legendary', objectiveType: 'vehicles_broken_down', params: { target: 5 }, reward: 1050,
-    title: 'Certified Reckless',
-    flavor: '"Five engines dead. A one-man scrapyard operation."',
-    historyNote: 'The need for fast, reliable vehicles drove bootleggers to push cars far beyond their limits; the demand for modified, high-performance automobiles directly contributed to the early American hot rod culture.',
-    wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
-  },
+  /* id 95 deleted — IGNORE */
   {
     id: 98, tier: 'legendary', objectiveType: 'vehicle_stationary_gte', params: { target: 5 }, reward: 1050,
     title: 'The Long Stall',
@@ -726,7 +671,7 @@ export const MISSION_CARDS_DISPLAY: MissionCardDisplay[] = [
     wikiUrl: 'https://en.wikipedia.org/wiki/Rum-running',
   },
   {
-    id: 99, tier: 'legendary', objectiveType: 'officials_bribed', params: { target: 15 }, reward: 1400,
+    id: 99, tier: 'legendary', objectiveType: 'officials_bribed', params: { target: 8 }, reward: 1400,
     title: 'The Fixer\'s Fixer',
     flavor: '"Fifteen men on the payroll. Half the state is on retainer."',
     historyNote: 'Johnny Torrio\'s systematic approach to corruption budgeted bribes as a fixed operating expense; his network eventually extended from beat officers to federal judges, creating a corruption infrastructure that outlasted Prohibition itself.',

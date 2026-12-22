@@ -20,14 +20,10 @@ interface InventoryPanelProps {
   vehicles: VehicleLocation[]
   currentSeason?: number
   onManageFleet: () => void
-  onSellAll?: () => void
-  onMaxOut?: () => void
   isMyTurn?: boolean
-  soldThisTurn?: boolean
-  maxedThisTurn?: boolean
 }
 
-export default function InventoryPanel({ items, cargoCapacity, cargoUsed, vehicles, onManageFleet, onSellAll, onMaxOut, isMyTurn, soldThisTurn, maxedThisTurn }: InventoryPanelProps) {
+export default function InventoryPanel({ items, cargoCapacity, cargoUsed, vehicles, onManageFleet, isMyTurn }: InventoryPanelProps) {
   return (
     <div className="bg-stone-800 border border-stone-600 rounded p-3 space-y-2">
       <p className="text-xs text-stone-400 uppercase tracking-wider">Inventory</p>
@@ -99,30 +95,6 @@ export default function InventoryPanel({ items, cargoCapacity, cargoUsed, vehicl
         </ul>
       )}
 
-      {(onSellAll || onMaxOut) && (
-        <div className="flex gap-1.5">
-          {onSellAll && (
-            <button
-              onClick={onSellAll}
-              disabled={!isMyTurn || soldThisTurn}
-              title={!isMyTurn ? 'Not your turn' : soldThisTurn ? 'Already sold this turn' : 'Sell all distillery stock and vehicle cargo at cities where you have a car present'}
-              className="flex-1 py-1.5 border border-green-700 hover:bg-green-900/40 disabled:opacity-40 disabled:cursor-not-allowed text-green-400 font-bold rounded uppercase tracking-wide text-xs transition"
-            >
-              💰 Sell Everything
-            </button>
-          )}
-          {onMaxOut && (
-            <button
-              onClick={onMaxOut}
-              disabled={!isMyTurn || maxedThisTurn}
-              title={!isMyTurn ? 'Not your turn' : maxedThisTurn ? 'Already maxed out this turn' : 'Fill each car to capacity with the alcohol of the city it is parked in'}
-              className="flex-1 py-1.5 border border-amber-700 hover:bg-amber-900/40 disabled:opacity-40 disabled:cursor-not-allowed text-amber-400 font-bold rounded uppercase tracking-wide text-xs transition"
-            >
-              🚗 Max-out Cars
-            </button>
-          )}
-        </div>
-      )}
     </div>
   )
 }
