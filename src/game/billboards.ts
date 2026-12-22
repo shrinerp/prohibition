@@ -15,6 +15,8 @@ export const BILLBOARD_LIMITS = {
   /** Longer than this and the lettering is squeezed too thin to read from a moving car. */
   maxLineLength: 28,
   maxSponsorLength: 80,
+  /** The furthest spot along the road an admin can ask for. Few roads have room for more. */
+  maxSlot: 6,
 } as const
 
 /**
@@ -46,6 +48,8 @@ export interface BillboardInput {
   lines: string[]
   /** The sponsor's artwork, when the board is not lettering. */
   imageKey: string | null
+  /** The spot along the road: 1 is the first sign out of town. Null means wherever there is room. */
+  slot: number | null
   active: boolean
 }
 
@@ -57,6 +61,7 @@ export interface BillboardRow {
   line2: string | null
   line3: string | null
   image_key: string | null
+  slot: number | null
   active: number
   created_at: string
 }
@@ -84,10 +89,17 @@ export function validateBillboard(body: unknown): { ok: true; value: BillboardIn
     return { ok: false, message: `Sponsor name is over ${BILLBOARD_LIMITS.maxSponsorLength} characters` }
   }
   const active = b.active !== false
+  let slot: number | null = null
+  if (b.slot !== undefined && b.slot !== null && b.slot !== '') {
+    if (typeof b.slot !== 'number' || !Number.isInteger(b.slot) || b.slot < 1 || b.slot > BILLBOARD_LIMITS.maxSlot) {
+      return { ok: false, message: `Pick a spot from 1 to ${BILLBOARD_LIMITS.maxSlot}, or leave it to go anywhere` }
+    }
+    slot = b.slot
+  }
 
   if (b.imageKey !== undefined && b.imageKey !== null && b.imageKey !== '') {
     if (!isBillboardImageKey(b.imageKey)) return { ok: false, message: 'That artwork was not uploaded here' }
-    return { ok: true, value: { sponsor, style: 'advert', lines: [], imageKey: b.imageKey, active } }
+    return { ok: true, value: { sponsor, style: 'advert', lines: [], imageKey: b.imageKey, slot, active } }
   }
 
   const style = b.style
@@ -100,7 +112,7 @@ export function validateBillboard(body: unknown): { ok: true; value: BillboardIn
   if (lines.length > BILLBOARD_LIMITS.maxLines) return { ok: false, message: `A board has room for ${BILLBOARD_LIMITS.maxLines} lines` }
   const long = lines.find(l => l.length > BILLBOARD_LIMITS.maxLineLength)
   if (long) return { ok: false, message: `"${long}" is over ${BILLBOARD_LIMITS.maxLineLength} characters` }
-  return { ok: true, value: { sponsor, style: style as BillboardStyle, lines, imageKey: null, active } }
+  return { ok: true, value: { sponsor, style: style as BillboardStyle, lines, imageKey: null, slot, active } }
 }
 
 /** What the first bytes of each accepted type look like. A file's name and label prove nothing. */

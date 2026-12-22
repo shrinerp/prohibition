@@ -8,6 +8,11 @@ import type { BoardStyle } from '../chase/roadside'
  * here, where the picture can be measured.
  */
 const MAX_LINE = 28
+const MAX_SLOT = 6
+
+const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th']
+/** How a spot is described to the admin. */
+const spotName = (slot: number | null) => (slot ? `${ORDINAL[slot]} sign out of town` : 'Wherever there is room')
 const ART = { width: 1536, height: 768, minWidth: 768, minHeight: 384, maxBytes: 2 * 1024 * 1024, types: ['image/png', 'image/jpeg', 'image/webp'] }
 
 interface BoardRow {
@@ -17,6 +22,7 @@ interface BoardRow {
   lines: string[]
   imageKey: string | null
   image: string | null
+  slot: number | null
   active: boolean
   createdAt: string
 }
@@ -33,10 +39,12 @@ interface Draft {
   /** Artwork picked but not yet uploaded; it goes up when the board is saved. */
   file: File | null
   fileUrl: string | null
+  /** The spot along the road, or null for wherever there is room. */
+  slot: number | null
   active: boolean
 }
 
-const EMPTY: Draft = { id: null, kind: 'lettering', sponsor: '', style: 'advert', lines: ['', '', ''], imageKey: null, image: null, file: null, fileUrl: null, active: true }
+const EMPTY: Draft = { id: null, kind: 'lettering', sponsor: '', style: 'advert', lines: ['', '', ''], imageKey: null, image: null, file: null, fileUrl: null, slot: null, active: true }
 
 const STYLE_NAMES: Record<BoardStyle, string> = {
   advert: 'Advertisement — cream on red',
@@ -147,7 +155,7 @@ export default function AdminBillboards() {
         } catch { setError('The artwork did not upload'); setSaving(false); return }
       }
     }
-    const body = { sponsor: draft.sponsor, style: draft.style, lines: draft.kind === 'artwork' ? [] : draft.lines, imageKey, active: draft.active }
+    const body = { sponsor: draft.sponsor, style: draft.style, lines: draft.kind === 'artwork' ? [] : draft.lines, imageKey, slot: draft.slot, active: draft.active }
     const ok = draft.id === null
       ? await send('/api/admin/billboards', 'POST', body)
       : await send(`/api/admin/billboards/${draft.id}`, 'PATCH', body)
@@ -162,7 +170,7 @@ export default function AdminBillboards() {
   }
   const edit = (b: BoardRow) => reset({
     ...EMPTY, id: b.id, kind: b.image ? 'artwork' : 'lettering', sponsor: b.sponsor, style: b.style, active: b.active,
-    lines: [b.lines[0] ?? '', b.lines[1] ?? '', b.lines[2] ?? ''], imageKey: b.imageKey, image: b.image,
+    lines: [b.lines[0] ?? '', b.lines[1] ?? '', b.lines[2] ?? ''], imageKey: b.imageKey, image: b.image, slot: b.slot,
   })
   const setLine = (i: number, text: string) => setDraft(d => {
     const lines = [...d.lines] as Draft['lines']
@@ -176,6 +184,9 @@ export default function AdminBillboards() {
     : draft.lines.some(l => l.trim()) && !draft.lines.some(l => l.trim().length > MAX_LINE)
   const canSave = !saving && !!draft.sponsor.trim() && ready
   const live = boards?.filter(b => b.active).length ?? 0
+  /** Other boards showing at the spot being chosen. */
+  const sharing = draft.slot ? (boards ?? []).filter(b => b.active && b.slot === draft.slot && b.id !== draft.id) : []
+  const showing = (boards ?? []).filter(b => b.active)
   const input = 'w-full bg-stone-900 border border-stone-700 rounded px-3 py-2 text-sm text-stone-200 focus:outline-none focus:border-amber-500'
   const kindButton = (on: boolean) => `flex-1 px-3 py-2 text-sm font-bold rounded border transition ${on ? 'bg-amber-600 border-amber-500 text-stone-950' : 'bg-stone-900 border-stone-700 text-stone-400 hover:text-stone-200'}`
 
@@ -186,6 +197,29 @@ export default function AdminBillboards() {
         arcade run. Placed boards go up first and the game's own signs fill the spots left over. A road has room for
         roughly three to eight, so if more are switched on than fit, each chase shows a different few.
       </p>
+
+      <div className="bg-stone-900/60 border border-stone-800 rounded-lg p-4 space-y-3">
+        <h2 className="text-stone-300 font-bold">The road, from the police stop to the county line</h2>
+        <ol className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          {Array.from({ length: MAX_SLOT }, (_, i) => i + 1).map(n => {
+            const here = showing.filter(b => b.slot === n)
+            return (
+              <li key={n} className="border border-stone-800 rounded p-2 bg-stone-950/50 min-h-20">
+                <p className="text-xs text-stone-500 uppercase tracking-widest">{ORDINAL[n]} sign</p>
+                {here.length === 0
+                  ? <p className="text-xs text-stone-600 mt-1">Open</p>
+                  : here.map(b => <p key={b.id} className="text-sm text-amber-400 font-bold mt-1 break-words">{b.sponsor}</p>)}
+                {here.length > 1 && <p className="text-xs text-stone-500 mt-1">Taking turns</p>}
+              </li>
+            )
+          })}
+        </ol>
+        <p className="text-xs text-stone-500 max-w-3xl">
+          Going wherever there is room: {showing.filter(b => !b.slot).map(b => b.sponsor).join(', ') || 'nobody'}. They take the open
+          spots, nearest town first, in an order that changes each chase. Every road has at least one spot and most have three or
+          more; a board given a spot further along than a road has room for goes wherever there is room on that road instead.
+        </p>
+      </div>
 
       <div className="bg-stone-900/60 border border-stone-800 rounded-lg p-4 grid gap-5 md:grid-cols-2">
         <div className="space-y-3">
@@ -237,6 +271,16 @@ export default function AdminBillboards() {
             </>
           )}
 
+          <label className="block text-xs text-stone-400 space-y-1">
+            <span>Where it goes</span>
+            <select className={input} value={draft.slot ?? ''} onChange={e => setDraft(d => ({ ...d, slot: e.target.value ? Number(e.target.value) : null }))}>
+              <option value="">Wherever there is room (changes each chase)</option>
+              {Array.from({ length: MAX_SLOT }, (_, i) => i + 1).map(n => <option key={n} value={n}>{spotName(n)}</option>)}
+            </select>
+            {sharing.length > 0 && (
+              <span className="block text-amber-400">{sharing.map(b => b.sponsor).join(' and ')} {sharing.length === 1 ? 'is' : 'are'} already there. They will take turns at it.</span>
+            )}
+          </label>
           <label className="flex items-center gap-2 text-sm text-stone-300">
             <input type="checkbox" checked={draft.active} onChange={e => setDraft(d => ({ ...d, active: e.target.checked }))} />
             Show it in the game
@@ -285,6 +329,7 @@ export default function AdminBillboards() {
                 <div className="flex-1 min-w-40">
                   <p className="font-bold text-stone-200">{b.sponsor}</p>
                   <p className="text-xs text-stone-500">{b.image ? 'Sponsor\'s artwork' : b.lines.join(' / ')}</p>
+                  <p className="text-xs text-stone-400">{spotName(b.slot)}</p>
                   <p className={`text-xs mt-1 ${b.active ? 'text-green-400' : 'text-stone-500'}`}>{b.active ? 'Showing in the game' : 'Switched off'}</p>
                 </div>
                 <div className="flex gap-2 text-xs">

@@ -116,11 +116,11 @@ app.get('/api/public/shame', async (c) => {
 // them; who paid for each one stays in the admin panel.
 app.get('/api/public/billboards', async (c) => {
   const { results } = await c.env.PROHIBITIONDB.prepare(
-    `SELECT id, style, line1, line2, line3, image_key FROM billboards WHERE active = 1 ORDER BY id`
-  ).all<Pick<BillboardRow, 'id' | 'style' | 'line1' | 'line2' | 'line3' | 'image_key'>>()
+    `SELECT id, style, line1, line2, line3, image_key, slot FROM billboards WHERE active = 1 ORDER BY id`
+  ).all<Pick<BillboardRow, 'id' | 'style' | 'line1' | 'line2' | 'line3' | 'image_key' | 'slot'>>()
   c.header('Cache-Control', 'public, max-age=60')
   return c.json({ success: true, data: { billboards: results.map(r => ({
-    id: r.id, style: r.style, lines: billboardLines(r), image: r.image_key ? billboardImageUrl(r.image_key) : null,
+    id: r.id, style: r.style, lines: billboardLines(r), image: r.image_key ? billboardImageUrl(r.image_key) : null, slot: r.slot ?? null,
   })) } })
 })
 

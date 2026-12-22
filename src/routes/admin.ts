@@ -307,11 +307,11 @@ adminRouter.post('/send-email', async (c) => {
 })
 
 // ── Billboards in the driving game ────────────────────────────────────────────
-const BILLBOARD_COLUMNS = `id, sponsor, style, line1, line2, line3, image_key, active, created_at`
+const BILLBOARD_COLUMNS = `id, sponsor, style, line1, line2, line3, image_key, slot, active, created_at`
 const billboardJson = (r: BillboardRow) => ({
   id: r.id, sponsor: r.sponsor, style: r.style, lines: billboardLines(r),
   imageKey: r.image_key, image: r.image_key ? billboardImageUrl(r.image_key) : null,
-  active: r.active === 1, createdAt: r.created_at,
+  slot: r.slot, active: r.active === 1, createdAt: r.created_at,
 })
 
 adminRouter.get('/billboards', async (c) => {
@@ -346,11 +346,11 @@ async function artworkMissing(env: Env, key: string | null): Promise<boolean> {
 adminRouter.post('/billboards', async (c) => {
   const checked = validateBillboard(await c.req.json().catch(() => null))
   if (!checked.ok) return c.json({ success: false, message: checked.message }, 400)
-  const { sponsor, style, lines, imageKey, active } = checked.value
+  const { sponsor, style, lines, imageKey, slot, active } = checked.value
   if (await artworkMissing(c.env, imageKey)) return c.json({ success: false, message: 'That artwork was not uploaded here' }, 400)
   await c.env.PROHIBITIONDB.prepare(
-    `INSERT INTO billboards (sponsor, style, line1, line2, line3, image_key, active) VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).bind(sponsor, style, lines[0] ?? null, lines[1] ?? null, lines[2] ?? null, imageKey, active ? 1 : 0).run()
+    `INSERT INTO billboards (sponsor, style, line1, line2, line3, image_key, slot, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(sponsor, style, lines[0] ?? null, lines[1] ?? null, lines[2] ?? null, imageKey, slot, active ? 1 : 0).run()
   return c.json({ success: true })
 })
 
@@ -358,7 +358,7 @@ adminRouter.patch('/billboards/:id', async (c) => {
   const id = Number(c.req.param('id'))
   const checked = validateBillboard(await c.req.json().catch(() => null))
   if (!checked.ok) return c.json({ success: false, message: checked.message }, 400)
-  const { sponsor, style, lines, imageKey, active } = checked.value
+  const { sponsor, style, lines, imageKey, slot, active } = checked.value
   const before = await c.env.PROHIBITIONDB.prepare(`SELECT image_key FROM billboards WHERE id = ?`)
     .bind(id).first<{ image_key: string | null }>()
   if (!before) return c.json({ success: false, message: 'Billboard not found' }, 404)
@@ -366,8 +366,8 @@ adminRouter.patch('/billboards/:id', async (c) => {
     return c.json({ success: false, message: 'That artwork was not uploaded here' }, 400)
   }
   await c.env.PROHIBITIONDB.prepare(
-    `UPDATE billboards SET sponsor = ?, style = ?, line1 = ?, line2 = ?, line3 = ?, image_key = ?, active = ? WHERE id = ?`
-  ).bind(sponsor, style, lines[0] ?? null, lines[1] ?? null, lines[2] ?? null, imageKey, active ? 1 : 0, id).run()
+    `UPDATE billboards SET sponsor = ?, style = ?, line1 = ?, line2 = ?, line3 = ?, image_key = ?, slot = ?, active = ? WHERE id = ?`
+  ).bind(sponsor, style, lines[0] ?? null, lines[1] ?? null, lines[2] ?? null, imageKey, slot, active ? 1 : 0, id).run()
   // Artwork that has been replaced or removed is of no further use to anyone.
   if (before.image_key && before.image_key !== imageKey) await c.env.BILLBOARD_IMAGES?.delete(before.image_key)
   return c.json({ success: true })

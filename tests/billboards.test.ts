@@ -16,7 +16,7 @@ describe('billboards: what an admin may paint', () => {
 
   it('tidies a board: capitals, single spaces, blank lines closed up', () => {
     const r = validateBillboard(good)
-    expect(r).toEqual({ ok: true, value: { sponsor: 'Acme Tonic Co.', style: 'advert', lines: ['ACME TONIC', 'ASK FOR IT BY NAME'], imageKey: null, active: true } })
+    expect(r).toEqual({ ok: true, value: { sponsor: 'Acme Tonic Co.', style: 'advert', lines: ['ACME TONIC', 'ASK FOR IT BY NAME'], imageKey: null, slot: null, active: true } })
   })
 
   it('a board is shown unless it is switched off', () => {
@@ -40,6 +40,15 @@ describe('billboards: what an admin may paint', () => {
     expect(validateBillboard({ ...good, lines: ['X'.repeat(BILLBOARD_LIMITS.maxLineLength)] }).ok).toBe(true)
   })
 
+  it('a board can be given a spot along the road, or left to go anywhere', () => {
+    const at = (slot: unknown) => validateBillboard({ ...good, slot })
+    for (const none of [undefined, null, '']) { const r = at(none); expect(r.ok && r.value.slot).toBe(null) }
+    for (let n = 1; n <= BILLBOARD_LIMITS.maxSlot; n++) { const r = at(n); expect(r.ok && r.value.slot).toBe(n) }
+    for (const bad of [0, -1, BILLBOARD_LIMITS.maxSlot + 1, 1.5, '2', NaN, true]) expect(at(bad).ok, String(bad)).toBe(false)
+    const art = validateBillboard({ sponsor: 'Acme', imageKey: 'boards/0f8fad5b-d9cb-469f-a165-70867728950e.png', slot: 3 })
+    expect(art.ok && art.value.slot).toBe(3)
+  })
+
   it('reads the lines of a stored board top to bottom', () => {
     expect(billboardLines({ line1: 'A', line2: null, line3: null })).toEqual(['A'])
     expect(billboardLines({ line1: 'A', line2: 'B', line3: 'C' })).toEqual(['A', 'B', 'C'])
@@ -48,6 +57,7 @@ describe('billboards: what an admin may paint', () => {
   it('the migration creates the table the routes use', () => {
     const sql = readFileSync(join(__dirname, '../migrations/0049_billboards.sql'), 'utf-8')
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS billboards')
+    expect(readFileSync(join(__dirname, '../migrations/0050_billboard_slot.sql'), 'utf-8')).toContain('ADD COLUMN slot')
     for (const col of ['sponsor', 'style', 'line1', 'line2', 'line3', 'image_key', 'active']) expect(sql).toContain(col)
   })
 })
@@ -60,10 +70,10 @@ describe('billboards: a sponsor\'s artwork', () => {
 
   it('a board with artwork needs no lettering and keeps none', () => {
     expect(validateBillboard({ sponsor: 'Acme', imageKey: KEY })).toEqual({
-      ok: true, value: { sponsor: 'Acme', style: 'advert', lines: [], imageKey: KEY, active: true },
+      ok: true, value: { sponsor: 'Acme', style: 'advert', lines: [], imageKey: KEY, slot: null, active: true },
     })
     const both = validateBillboard({ sponsor: 'Acme', style: 'law', lines: ['IGNORED'], imageKey: KEY, active: false })
-    expect(both.ok && both.value).toEqual({ sponsor: 'Acme', style: 'advert', lines: [], imageKey: KEY, active: false })
+    expect(both.ok && both.value).toEqual({ sponsor: 'Acme', style: 'advert', lines: [], imageKey: KEY, slot: null, active: false })
   })
 
   it('a board with neither is turned away, and so is artwork from anywhere but the bucket', () => {
@@ -162,6 +172,53 @@ describe('billboards: beside the road', () => {
     expect(Math.max(...counts) / Math.min(...counts)).toBeLessThan(4)
   })
 
+  it('a board given a spot stands at that spot on every road that has it', () => {
+    for (const c of courses) {
+      for (const seed of [1, 2, 3]) {
+        const plan = planRoadside(c, seed, true, [{ id: 7, style: 'law', lines: ['PINNED'], slot: 2 }, ...placed(2)])
+        const where = plan.billboards.findIndex(b => b.placedId === 7)
+        // Always shown; at spot 2 when the road has one, and otherwise wherever there is room.
+        expect(where, String(c.seed)).toBeGreaterThanOrEqual(0)
+        if (plan.billboards.length >= 2) expect(where, String(c.seed)).toBe(1)
+      }
+    }
+  })
+
+  it('the first spot can be held for one board while the rest go round it', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const plan = planRoadside(CLASSIC, seed, false, [...placed(3), { id: 9, style: 'advert', lines: ['FIRST OUT OF TOWN'], slot: 1 }])
+      expect(plan.billboards[0].placedId).toBe(9)
+      expect(plan.billboards.slice(1, 4).map(b => b.placedId).sort()).toEqual([1, 2, 3])
+    }
+  })
+
+  it('a spot with nobody given to it goes to a board with no spot, then to the game\'s own', () => {
+    const plan = planRoadside(CLASSIC, 4, false, [{ id: 1, style: 'law', lines: ['THIRD'], slot: 3 }, { id: 2, style: 'law', lines: ['ANYWHERE'] }])
+    expect(plan.billboards.map(b => b.placedId ?? null).slice(0, 4)).toEqual([2, null, 1, null])
+  })
+
+  it('two boards given the same spot take turns at it, and the other is still shown', () => {
+    const held = new Map<number, number>()
+    for (let seed = 1; seed <= 80; seed++) {
+      const plan = planRoadside(CLASSIC, seed, false, [{ id: 1, style: 'law', lines: ['ONE'], slot: 1 }, { id: 2, style: 'law', lines: ['TWO'], slot: 1 }])
+      const first = plan.billboards[0].placedId!
+      held.set(first, (held.get(first) ?? 0) + 1)
+      expect(plan.billboards.map(b => b.placedId).filter(Boolean).sort()).toEqual([1, 2])
+    }
+    expect(held.get(1)).toBeGreaterThan(20)
+    expect(held.get(2)).toBeGreaterThan(20)
+  })
+
+  it('giving boards spots never moves a board or a still', () => {
+    const pinned: PlacedBoard[] = [{ id: 1, style: 'law', lines: ['A'], slot: 4 }, { id: 2, style: 'law', lines: ['B'], slot: 1 }, { id: 3, style: 'law', lines: ['C'], slot: 99 }]
+    for (const c of courses) {
+      const before = planRoadside(c, 7, true), after = planRoadside(c, 7, true, pinned)
+      expect(after.billboards.map(b => [b.s, b.side, b.lat])).toEqual(before.billboards.map(b => [b.s, b.side, b.lat]))
+      expect(after.stills).toEqual(before.stills)
+      expect(after.billboards.filter(b => b.placedId).length).toBe(Math.min(3, after.billboards.length))
+    }
+  })
+
   it('the same chase always shows the same placed boards', () => {
     expect(planRoadside(CLASSIC, 3, true, placed(20))).toEqual(planRoadside(CLASSIC, 3, true, placed(20)))
   })
@@ -170,9 +227,9 @@ describe('billboards: beside the road', () => {
 describe('billboards: what the game accepts from the server', () => {
   it('keeps well-formed boards and drops the rest', () => {
     const boards = readPlacedBoards({ success: true, data: { billboards: [
-      { id: 1, style: 'law', lines: ['NOTICE', 'KEEP OUT'] },
-      { id: 2, style: 'neon', lines: ['ODD STYLE'] },
-      { id: 3, style: 'advert', lines: ['A', 'B', 'C', 'D'] },
+      { id: 1, style: 'law', lines: ['NOTICE', 'KEEP OUT'], slot: 2 },
+      { id: 2, style: 'neon', lines: ['ODD STYLE'], slot: 'first' },
+      { id: 3, style: 'advert', lines: ['A', 'B', 'C', 'D'], slot: 0 },
       { id: 'x', style: 'advert', lines: ['NO ID'] },
       { id: 5, style: 'advert', lines: [] },
       { id: 6, style: 'advert', lines: [7, ' '] },
@@ -183,7 +240,7 @@ describe('billboards: what the game accepts from the server', () => {
       null,
     ] } })
     expect(boards).toEqual([
-      { id: 1, style: 'law', lines: ['NOTICE', 'KEEP OUT'] },
+      { id: 1, style: 'law', lines: ['NOTICE', 'KEEP OUT'], slot: 2 },
       { id: 2, style: 'advert', lines: ['ODD STYLE'] },
       { id: 3, style: 'advert', lines: ['A', 'B', 'C'] },
       { id: 7, style: 'advert', lines: [], image: '/api/public/billboards/image/0f8fad5b-d9cb-469f-a165-70867728950e.webp' },
@@ -200,9 +257,9 @@ describe('billboards: what the game accepts from the server', () => {
 describe('billboards: routes', () => {
   const KEY = 'boards/0f8fad5b-d9cb-469f-a165-70867728950e.png'
   const rows = [
-    { id: 1, style: 'advert', line1: 'ACME TONIC', line2: 'ASK FOR IT BY NAME', line3: null, image_key: null },
-    { id: 2, style: 'law', line1: 'NOTICE', line2: null, line3: null, image_key: null },
-    { id: 3, style: 'advert', line1: null, line2: null, line3: null, image_key: KEY },
+    { id: 1, style: 'advert', line1: 'ACME TONIC', line2: 'ASK FOR IT BY NAME', line3: null, image_key: null, slot: 2 },
+    { id: 2, style: 'law', line1: 'NOTICE', line2: null, line3: null, image_key: null, slot: null },
+    { id: 3, style: 'advert', line1: null, line2: null, line3: null, image_key: KEY, slot: null },
   ]
   const queries: string[] = []
   const asked: string[] = []
@@ -221,14 +278,14 @@ describe('billboards: routes', () => {
     expect(res.status).toBe(200)
     const body = await res.json() as any
     expect(body.data.billboards).toEqual([
-      { id: 1, style: 'advert', lines: ['ACME TONIC', 'ASK FOR IT BY NAME'], image: null },
-      { id: 2, style: 'law', lines: ['NOTICE'], image: null },
-      { id: 3, style: 'advert', lines: [], image: '/api/public/billboards/image/0f8fad5b-d9cb-469f-a165-70867728950e.png' },
+      { id: 1, style: 'advert', lines: ['ACME TONIC', 'ASK FOR IT BY NAME'], image: null, slot: 2 },
+      { id: 2, style: 'law', lines: ['NOTICE'], image: null, slot: null },
+      { id: 3, style: 'advert', lines: [], image: '/api/public/billboards/image/0f8fad5b-d9cb-469f-a165-70867728950e.png', slot: null },
     ])
     expect(queries.at(-1)).toContain('active = 1')
     expect(queries.at(-1)).not.toContain('sponsor')
     // What the server sends is what the game accepts.
-    expect(readPlacedBoards(body).map(b => b.id)).toEqual([1, 2, 3])
+    expect(readPlacedBoards(body).map(b => [b.id, b.slot])).toEqual([[1, 2], [2, undefined], [3, undefined]])
   })
 
   it('serves artwork as a picture that never changes', async () => {
