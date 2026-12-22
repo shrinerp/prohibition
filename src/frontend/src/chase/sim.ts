@@ -4,6 +4,7 @@ import {
   type ChaseResult, type PopulationTier,
 } from './constants'
 import { LAT_LIMIT, ROAD_HALF, RUN, SCENERY, clamp, ddcx, rng } from './road'
+import { JUMP, JUMP_END, JUMP_FAR, JUMP_START, jumpSurface, launchSpeedUp, overWater } from './jump'
 
 /**
  * The chase simulation: speeds, police behaviour, collisions. No rendering and
@@ -19,6 +20,8 @@ export interface ChaseParams {
   heat: number
   populationTier: PopulationTier
   seed: number
+  /** The bridge is out: a river to jump part-way along the road. Off unless asked for. */
+  jump?: boolean
 }
 
 export interface ChaseInput {
@@ -33,7 +36,11 @@ export type ChaseEvent =
   | { type: 'crash'; what: 'pole' | 'tree' | 'head_on' | 'rear_end'; crateSmashed: boolean }
   | { type: 'rammed' }
   | { type: 'dumped' }
-  | { type: 'cop_wrecked'; by: 'crate' | 'traffic' }
+  | { type: 'cop_wrecked'; by: 'crate' | 'traffic' | 'river' }
+  | { type: 'jump_ahead' }
+  | { type: 'airborne' }
+  | { type: 'landed' }
+  | { type: 'splash'; cratesLost: number }
   | { type: 'county_line_ahead' }
   | { type: 'finished'; escaped: boolean }
 
@@ -42,6 +49,10 @@ export interface Cop {
   stun: number; spin: number; slide: number; bump: number
   /** Where this car tries to sit relative to the player: behind, or on a flank. */
   slot: number
+  /** Height above the road, and whether the car is in the air or in the river. */
+  y: number; vy: number; air: boolean; wet: boolean
+  /** True for a car that will not try the jump and fords the river instead. */
+  fords: boolean
 }
 
 export interface TrafficCar {
@@ -72,10 +83,13 @@ export interface ChaseSim {
     s: number; lat: number; v: number; latVel: number; steer: number
     cargo: number; invuln: number; dumpCd: number
     smashed: number; dumped: number
+    /** Height above the road, and whether the car is in the air or in the river. */
+    y: number; vy: number; air: boolean; wet: boolean
   }
   startCargo: number
   copsWrecked: number
   warned: boolean
+  jumpWarned: boolean
   cops: Cop[]
   traffic: TrafficCar[]
   crates: DroppedCrate[]
@@ -96,7 +110,7 @@ export function createChase(params: ChaseParams): ChaseSim {
   const cops: Cop[] = []
   const slots = [0, -2.4, 2.4]
   for (let i = 0; i < chasePoliceCount(heat); i++) {
-    cops.push({ s: -T.copHeadStart - i * T.copSpacing, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: slots[i] })
+    cops.push({ s: -T.copHeadStart - i * T.copSpacing, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: slots[i], y: 0, vy: 0, air: false, wet: false, fords: false })
   }
 
   const gap = CHASE_TRAFFIC_GAP[params.populationTier] ?? CHASE_TRAFFIC_GAP.medium
@@ -108,6 +122,15 @@ export function createChase(params: ChaseParams): ChaseSim {
   for (let s = 170 + R() * 60; s < RUN - 60; s += gap * 1.7 * (0.75 + R() * 0.8)) add(s, 2.5 + (R() - 0.5) * 0.8, 10 + R() * 3)
   for (let s = 240 + R() * 60; s < RUN * 1.55; s += gap * (0.7 + R() * 0.9)) add(s, -2.5 + (R() - 0.5) * 0.8, -(12 + R() * 3))
 
+  // Drawn last, so adding the jump does not change the traffic a seed produces.
+  if (params.jump) {
+    for (const c of cops) c.fords = R() < JUMP.copFordShare
+    // Nothing starts on the ramps or in the river.
+    for (let i = traffic.length - 1; i >= 0; i--) {
+      if (traffic[i].s > JUMP_START - 12 && traffic[i].s < JUMP_END + 12) traffic.splice(i, 1)
+    }
+  }
+
   return {
     params: { ...params, cargo, heat },
     vehicle,
@@ -115,10 +138,11 @@ export function createChase(params: ChaseParams): ChaseSim {
     status: 'running',
     time: 0, overTime: 0, meter: 0, shake: 0,
     copTop: chasePoliceSpeed(heat, vehicle),
-    player: { s: 0, lat: 2.5, v: 14, latVel: 0, steer: 0, cargo, invuln: 0, dumpCd: 0, smashed: 0, dumped: 0 },
+    player: { s: 0, lat: 2.5, v: 14, latVel: 0, steer: 0, cargo, invuln: 0, dumpCd: 0, smashed: 0, dumped: 0, y: 0, vy: 0, air: false, wet: false },
     startCargo: cargo,
     copsWrecked: 0,
     warned: false,
+    jumpWarned: false,
     cops, traffic, crates: [],
   }
 }
@@ -155,30 +179,96 @@ function crash(sim: ChaseSim, what: 'pole' | 'tree' | 'head_on' | 'rear_end', ev
   events.push({ type: 'crash', what, crateSmashed })
 }
 
+/** The player has come down in the river: part of the load is gone, and the car has to wade out. */
+function splash(sim: ChaseSim, events: ChaseEvent[]): void {
+  const P = sim.player
+  const lost = Math.ceil(P.cargo * JUMP.splashCargoLost)
+  P.cargo -= lost; P.smashed += lost
+  P.wet = true; P.y = -JUMP.waterDrop
+  P.v = Math.min(P.v, JUMP.wadeSpeed); P.latVel = 0
+  sim.shake = 1
+  events.push({ type: 'splash', cratesLost: lost })
+}
+
+/** Traffic on its way to the broken bridge, from either side. */
+function nearBridge(t: TrafficCar): boolean {
+  return t.dir > 0 ? t.s > JUMP.lip - 320 && t.s < JUMP.lip : t.s < JUMP_END + 320 && t.s > JUMP.lip
+}
+
+/** Traffic that has reached the broken bridge from either side. */
+function waitsAtBridge(t: TrafficCar): boolean {
+  return t.dir > 0
+    ? t.s > JUMP.lip - JUMP.trafficStopsWithin && t.s < JUMP.lip
+    : t.s < JUMP_END + JUMP.trafficStopsWithin && t.s > JUMP.lip
+}
+
 function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: ChaseEvent[]): void {
   const P = sim.player
   sim.time += dt
   P.invuln -= dt
   P.dumpCd -= dt
 
-  if (input.dump && P.cargo > 0 && P.dumpCd <= 0) {
+  if (input.dump && P.cargo > 0 && P.dumpCd <= 0 && !P.air && !P.wet) {
     P.cargo--; P.dumped++; P.dumpCd = T.dumpCooldown
     sim.crates.push({ s: P.s - sim.body.halfLen - 0.6, lat: P.lat, v: P.v * 0.55, rot: 0, hit: false })
     events.push({ type: 'dumped' })
   }
 
   /* player */
+  const jump = !!sim.params.jump
+  const before = P.s
   P.steer += clamp(clamp(input.steer, -1, 1) - P.steer, -dt * 7, dt * 7)
-  const offRoad = Math.abs(P.lat) > ROAD_HALF + 0.4
-  const vmax = chaseTopSpeed(sim.vehicle, P.cargo) * (offRoad ? T.offRoadSpeed : 1) * (input.brake ? 0.45 : 1)
-  P.v += (vmax - P.v) * (P.v < vmax ? 0.6 : 1.8) * dt
-  // Steering pushes sideways; a bend in the road pushes the car to the outside of it.
-  P.latVel += (P.steer * 24 * Math.min(1, P.v / 10) - ddcx(P.s) * P.v * P.v * T.curvePush - P.latVel * 3.2) * dt
-  P.lat += P.latVel * dt
+  if (P.air) {
+    // In the air nothing the driver does changes where the car comes down.
+    P.vy -= JUMP.gravity * dt
+    P.y += P.vy * dt
+    P.lat += P.latVel * dt
+    P.s += P.v * dt
+  } else {
+    const offRoad = Math.abs(P.lat) > ROAD_HALF + 0.4
+    let vmax = chaseTopSpeed(sim.vehicle, P.cargo) * (offRoad ? T.offRoadSpeed : 1) * (input.brake ? 0.45 : 1)
+    if (P.wet) vmax = Math.min(vmax, JUMP.wadeSpeed)
+    P.v += (vmax - P.v) * (P.v < vmax ? 0.6 : 1.8) * dt
+    if (P.wet) P.v = Math.min(P.v, JUMP.wadeSpeed)
+    // Steering pushes sideways; a bend in the road pushes the car to the outside of it.
+    P.latVel += (P.steer * 24 * Math.min(1, P.v / 10) - ddcx(P.s) * P.v * P.v * T.curvePush - P.latVel * 3.2) * dt
+    P.lat += P.latVel * dt
+    P.s += P.v * dt
+  }
   if (Math.abs(P.lat) > LAT_LIMIT) { P.lat = LAT_LIMIT * Math.sign(P.lat); P.latVel = 0 }
-  P.s += P.v * dt
+
+  if (jump) {
+    if (!sim.jumpWarned && P.s > JUMP.lip - JUMP.warnDistance) { sim.jumpWarned = true; events.push({ type: 'jump_ahead' }) }
+    const onRamp = Math.abs(P.lat) <= ROAD_HALF
+    if (P.air) {
+      // Come down on whatever is underneath: the far ramp, the road beyond it, or the river.
+      const short = before < JUMP_FAR && P.s >= JUMP_FAR && P.y < JUMP.rampRise - JUMP.lipTolerance
+      if (short) P.s = JUMP_FAR - 0.5          // into the bank below the ramp, and back into the water
+      if (short || (P.y <= jumpSurface(P.s) && P.vy < 0)) {
+        P.air = false; P.vy = 0
+        if (overWater(P.s)) splash(sim, events)
+        else { P.y = jumpSurface(P.s); sim.shake = Math.max(sim.shake, 0.7); events.push({ type: 'landed' }) }
+      }
+    } else if (!P.wet && before < JUMP.lip && P.s >= JUMP.lip) {
+      // Off the end of the ramp, or straight off the bank beside it.
+      P.air = true
+      P.y = onRamp ? JUMP.rampRise : 0
+      P.vy = onRamp ? launchSpeedUp(P.v) : 0
+      events.push({ type: 'airborne' })
+    } else if (P.wet) {
+      // Wade across, then scramble up the far bank.
+      if (!overWater(P.s)) {
+        P.y = Math.min(jumpSurface(P.s), P.y + JUMP.climbRate * dt)
+        if (P.y >= jumpSurface(P.s) || P.s >= JUMP_END) { P.wet = false; P.y = jumpSurface(P.s) }
+      }
+    } else {
+      P.y = onRamp ? jumpSurface(P.s) : 0
+    }
+  }
+  const grounded = !P.air && !P.wet
 
   for (const o of SCENERY.obstacles) {
+    if (jump && (!grounded || (o.s > JUMP_START - 4 && o.s < JUMP_END + 4))) continue
     if (Math.abs(o.s - P.s) < 1.3 && Math.abs(o.lat - P.lat) < o.r + sim.body.halfWid && P.invuln <= 0) {
       P.latVel = -Math.sign(P.lat) * 5
       crash(sim, o.kind, events)
@@ -196,7 +286,21 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       t.lat += t.vLat * dt; t.vLat *= 1 - 1.5 * dt
       t.v *= 1 - 1.2 * dt
       t.spin += t.spinV * dt; t.spinV *= 1 - 1.2 * dt
-    } else if (Math.abs(t.s - P.s) < LEN && Math.abs(t.lat - P.lat) < WID && P.invuln <= 0) {
+    } else if (jump && nearBridge(t)) {
+      // The bridge is out: traffic pulls onto the verge and waits, queueing behind whoever got there first.
+      let limit = waitsAtBridge(t) ? 0 : Infinity
+      for (const o of sim.traffic) {
+        if (o === t || o.wreck || o.dir !== t.dir) continue
+        const ahead = (o.s - t.s) * t.dir
+        if (ahead > 0 && ahead < JUMP.trafficQueueGap) limit = Math.min(limit, Math.abs(o.v))
+      }
+      if (limit < Math.abs(t.v)) {
+        t.v = t.dir * Math.max(limit, Math.abs(t.v) - 14 * dt)
+        const side = t.dir * JUMP.trafficPullOverLat
+        t.lat += clamp(side - t.lat, -3 * dt, 3 * dt)
+      }
+    }
+    if (!t.wreck && grounded && Math.abs(t.s - P.s) < LEN && Math.abs(t.lat - P.lat) < WID && P.invuln <= 0) {
       t.wreck = true; t.vLat = (t.lat >= P.lat ? 1 : -1) * 7; t.spinV = 6; t.v *= 0.3
       crash(sim, t.dir < 0 ? 'head_on' : 'rear_end', events)
     }
@@ -214,7 +318,30 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
   for (const c of sim.cops) {
     c.bump -= dt
     const gap = P.s - c.s
-    if (c.stun > 0) {
+    if (c.air) {
+      c.vy -= JUMP.gravity * dt
+      c.y += c.vy * dt
+      const short = c.s >= JUMP_FAR && c.s - c.v * dt < JUMP_FAR && c.y < JUMP.rampRise - JUMP.lipTolerance
+      if (short) c.s = JUMP_FAR - 0.5
+      if (short || (c.y <= jumpSurface(c.s) && c.vy < 0)) {
+        c.air = false; c.vy = 0
+        if (overWater(c.s)) {
+          // In the river, and out of the chase for good.
+          c.wet = true; c.v = 0; c.y = -JUMP.waterDrop
+          sim.copsWrecked++
+          events.push({ type: 'cop_wrecked', by: 'river' })
+        } else c.y = jumpSurface(c.s)
+      }
+    } else if (c.wet) {
+      // A wrecked car stays where it sank; a fording one crawls across and climbs out.
+      if (c.fords) {
+        c.v = JUMP.copFordSpeed
+        if (!overWater(c.s)) {
+          c.y = Math.min(jumpSurface(c.s), c.y + JUMP.climbRate * dt)
+          if (c.y >= jumpSurface(c.s) || c.s >= JUMP_END) { c.wet = false; c.y = jumpSurface(c.s) }
+        }
+      }
+    } else if (c.stun > 0) {
       c.stun -= dt
       c.v = Math.max(2, c.v - 26 * dt)
       c.spin += dt * 10
@@ -229,6 +356,8 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       target = Math.min(target, P.v + T.copApproachBase + Math.max(0, gap) * T.copApproachPerMetre)
       if (gap < 0.5) target = Math.min(target, P.v)          // hold alongside rather than overtake
       if (gap < -1.5) target = Math.max(0, P.v - T.copDropBack)
+      // A car that will not jump slows for the bank and fords the river.
+      if (jump && c.fords && c.s > JUMP_START - 30 && c.s < JUMP.lip) target = Math.min(target, JUMP.copFordSpeed)
       c.v += clamp(target - c.v, -16 * dt, 6 * dt)
       let wantLat = gap < 30 ? P.lat + c.slot : c.lat
       // Steer around traffic. Oncoming cars close much faster than ones going the same way, so
@@ -255,7 +384,16 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       wantLat = clamp(wantLat, -T.copLatLimit, T.copLatLimit)
       c.lat += clamp(wantLat - c.lat, -5.5 * dt, 5.5 * dt)
     }
+    const copBefore = c.s
     c.s += c.v * dt
+    if (jump && !c.air && !c.wet) {
+      if (copBefore < JUMP.lip && c.s >= JUMP.lip) {
+        if (c.fords && c.stun <= 0) { c.wet = true; c.y = -JUMP.waterDrop }
+        else { c.air = true; c.y = JUMP.rampRise; c.vy = launchSpeedUp(c.v) }
+      } else c.y = jumpSurface(c.s)
+    }
+    // Nobody is caught, rammed or wrecked while either car is in the air or in the river.
+    if (c.air || c.wet || !grounded) continue
     if (c.stun > 0) continue
 
     const ds = P.s - c.s

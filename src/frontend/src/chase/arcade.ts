@@ -41,7 +41,7 @@ export function newRunSeed(random: () => number = Math.random): number {
   return 1 + Math.floor(random() * 0x7ffffffe)
 }
 
-/** Everything the chase needs for one leg: a full load, hotter each time. */
+/** Everything the chase needs for one leg: a full load, hotter each time, and a river to jump. */
 export function legSetup(vehicle: string, leg: number, runSeed: number, heatOffset = 0): ChaseParams {
   const spec = CHASE_VEHICLES[vehicle] ?? CHASE_VEHICLES.workhorse
   return {
@@ -50,6 +50,7 @@ export function legSetup(vehicle: string, leg: number, runSeed: number, heatOffs
     heat: legHeat(leg, heatOffset),
     populationTier: legTier(leg),
     seed: ((runSeed + leg * 7919) >>> 0) % 0x7fffffff || 1,
+    jump: true,
   }
 }
 

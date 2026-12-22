@@ -86,6 +86,7 @@ export default function ChaseDemoPage() {
       heat={heat}
       populationTier={populationTier}
       seed={seed}
+      jump={!!params.get('jump')}
       touchControls={params.get('touch') ? true : undefined}
       onFinish={setResult}
       onUnavailable={() => setUnavailable(true)}

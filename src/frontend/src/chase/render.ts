@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
 import { POLE_LAT, ROAD_HALF, RUN, SCENERY, cx, dcx, dhy, ground, hy, rng, smooth } from './road'
+import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import type { ChaseSim, DroppedCrate } from './sim'
 import type { QualityLevel } from './quality'
 
@@ -19,6 +20,16 @@ const LIGHT = Math.PI
 
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 const onRoad = (s: number, lat: number, up = 0) => v3(cx(s) + lat, hy(s) + up, -s)
+
+/** Height of the ramps above the road, including both ends of each. */
+const rampLift = (s: number) =>
+  s <= JUMP_START || s >= JUMP_END ? 0
+    : s <= JUMP.lip ? ((s - JUMP_START) / JUMP.rampLength) * JUMP.rampRise
+      : s >= JUMP_FAR ? ((JUMP_END - s) / JUMP.rampLength) * JUMP.rampRise : 0
+/** How far the land is dug out for the river: full depth between the banks, sloping up over a few metres either side. */
+const riverCut = (s: number) =>
+  (JUMP.waterDrop + 1.6) * smooth(Math.min(s - (JUMP.lip - 4), JUMP_FAR + 4 - s) / 5)
+const RAMP_PITCH = Math.atan(JUMP.rampRise / JUMP.rampLength)
 
 /** Collects boxes and cylinders into one flat-shaded, vertex-coloured mesh. */
 class Builder {
@@ -85,6 +96,10 @@ export class ChaseRenderer {
   private traffic: THREE.Group[] = []
   private crates = new Map<DroppedCrate, THREE.Mesh>()
   private camLat = 2.5
+  private camLift = 0
+  private jump = false
+  private splashes: { mesh: THREE.Mesh; age: number }[] = []
+  private wasWet = new Map<object, boolean>()
   private reducedMotion: boolean
   private pixelRatioCap = 2
   /** Vertical field of view at rest; wider on a tall, narrow screen so the whole road stays in view. */
@@ -97,6 +112,7 @@ export class ChaseRenderer {
   /** Throws if WebGL is not available. */
   constructor(private host: HTMLElement, sim: ChaseSim, opts: { reducedMotion?: boolean; quality?: QualityLevel } = {}) {
     this.reducedMotion = !!opts.reducedMotion
+    this.jump = !!sim.params.jump
     if (opts.quality) this.pixelRatioCap = opts.quality.pixelRatioCap
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.canvas = this.renderer.domElement
@@ -171,12 +187,14 @@ export class ChaseRenderer {
     const shown = P.cargo > 0 ? Math.max(1, Math.round(Math.min(1, P.cargo / slots) * this.player.crates.length)) : 0
     this.player.crates.forEach((m, i) => { m.visible = i < shown })
     const slip = P.v > 1 ? P.latVel / Math.max(P.v, 8) : 0
-    this.place(this.player.group, P.s, P.lat, -Math.atan(slip), P.steer * this.player.lean, ground(P.s, P.lat))
+    this.place(this.player.group, P.s, P.lat, -Math.atan(slip), P.steer * this.player.lean, ground(P.s, P.lat) + P.y, false, this.pitchOf(P))
+    if (this.jump) this.splashFor(P, P, dt)
 
     const blink = Math.floor(clock * 6) % 2
     sim.cops.forEach((c, i) => {
       const car = this.cops[i]
-      this.place(car.group, c.s, c.lat, c.spin)
+      this.place(car.group, c.s, c.lat, c.spin, 0, hy(c.s) + c.y, false, this.pitchOf(c))
+      if (this.jump) this.splashFor(c, c, 0)
       car.lamp.material.color.setHex((blink + i) % 2 ? 0xff3b2a : 0x5a1410)
       car.group.visible = c.s > P.s - 90
     })
@@ -201,17 +219,18 @@ export class ChaseRenderer {
     }
 
     this.camLat += (P.lat - this.camLat) * Math.min(1, dt * 4)
+    this.camLift += (P.y - this.camLift) * Math.min(1, dt * 5)
     const back = P.s - 10.5
     const ahead = P.s + 16
     const k = this.reducedMotion ? 0 : sim.shake
     this.camera.position.set(
       cx(back) + this.camLat * 0.75 + (Math.random() - 0.5) * k * 0.7,
-      Math.max(hy(back), hy(P.s)) + 5.3 + (Math.random() - 0.5) * k * 0.5,
+      Math.max(hy(back), hy(P.s)) + 5.3 + this.camLift * 0.75 + (Math.random() - 0.5) * k * 0.5,
       -back,
     )
     const fov = this.baseFov + (P.v / 35) * 10
     if (Math.abs(fov - this.camera.fov) > 0.05) { this.camera.fov = fov; this.camera.updateProjectionMatrix() }
-    this.camera.lookAt(cx(ahead) + this.camLat * 0.4, hy(ahead) + 1.0, -ahead)
+    this.camera.lookAt(cx(ahead) + this.camLat * 0.4, hy(ahead) + 1.0 + this.camLift * 0.5, -ahead)
 
     this.dome.position.copy(this.camera.position)
     this.sun.position.set(this.camera.position.x - 230, this.camera.position.y + 62, this.camera.position.z - 640)
@@ -242,10 +261,51 @@ export class ChaseRenderer {
 
   /* ---------- placement ---------- */
 
-  private place(g: THREE.Object3D, s: number, lat: number, yawExtra = 0, roll = 0, y?: number, oncoming = false): void {
+  private place(g: THREE.Object3D, s: number, lat: number, yawExtra = 0, roll = 0, y?: number, oncoming = false, pitch = 0): void {
     g.position.set(cx(s) + lat, (y === undefined ? hy(s) : y) + 0.06, -s)
-    g.rotation.set(Math.atan(dhy(s)) * (oncoming ? -1 : 1), -Math.atan(dcx(s)) + yawExtra, roll, 'YXZ')
+    g.rotation.set(Math.atan(dhy(s)) * (oncoming ? -1 : 1) + pitch, -Math.atan(dcx(s)) + yawExtra, roll, 'YXZ')
   }
+
+  /** Nose up on the take-off ramp, along its path through the air, nose down into the water. */
+  private pitchOf(c: { s: number; v: number; y: number; vy: number; air: boolean; wet: boolean }): number {
+    if (!this.jump) return 0
+    if (c.air) return Math.atan2(c.vy, Math.max(c.v, 1))
+    if (c.wet) return -0.12
+    if (c.y <= 0.01) return 0
+    return c.s < JUMP.lip ? RAMP_PITCH : -RAMP_PITCH
+  }
+
+  /** A ring of white water where a car has just gone into the river. */
+  private splashFor(key: object, c: { s: number; lat: number; wet: boolean }, dt: number): void {
+    const was = this.wasWet.get(key) ?? false
+    if (c.wet && !was) {
+      const mesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.6, 1.5, 18),
+        new THREE.MeshBasicMaterial({ color: 0xf3ead2, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }),
+      )
+      mesh.rotation.x = -Math.PI / 2
+      mesh.position.set(cx(c.s) + c.lat, this.waterY() + 0.08, -c.s)
+      this.scene.add(mesh)
+      this.splashes.push({ mesh, age: 0 })
+    }
+    this.wasWet.set(key, c.wet)
+    if (dt <= 0) return
+    for (let i = this.splashes.length - 1; i >= 0; i--) {
+      const sp = this.splashes[i]
+      sp.age += dt
+      const k = 1 + sp.age * 7
+      sp.mesh.scale.set(k, k, 1)
+      ;(sp.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - sp.age * 0.75)
+      if (sp.age > 1.2) {
+        this.scene.remove(sp.mesh)
+        sp.mesh.geometry.dispose()
+        ;(sp.mesh.material as THREE.Material).dispose()
+        this.splashes.splice(i, 1)
+      }
+    }
+  }
+
+  private waterY(): number { return hy(JUMP.lip + JUMP.gap / 2) - JUMP.waterDrop + 0.3 }
 
   /* ---------- sky ---------- */
 
@@ -285,7 +345,8 @@ export class ChaseRenderer {
         const a = Math.abs(lat)
         const ss = S0 + r * STEP + (a > 8 ? (R() - 0.5) * 3 : 0)
         const ll = lat + (a > 12 ? (R() - 0.5) * a * 0.12 : 0)
-        row.push(v3(cx(ss) + ll, ground(ss, ll) + (a > 12 ? (R() - 0.5) * 1.3 : 0), -ss))
+        const cut = this.jump ? riverCut(S0 + r * STEP) : 0
+        row.push(v3(cx(ss) + ll, ground(ss, ll) + (a > 12 ? (R() - 0.5) * 1.3 : 0) - cut, -ss))
       }
       grid.push(row)
     }
@@ -310,11 +371,17 @@ export class ChaseRenderer {
     const dashMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
     const road = new Builder(), dash = new Builder()
     const RA = new THREE.Color(0x4f4239), RB = new THREE.Color(0x574a40), DC = new THREE.Color(0xe6d3a3)
+    // The ramps are bare planks, so they stand out from the road.
+    const PA = new THREE.Color(0xb08a55), PB = new THREE.Color(0x9a7648)
     for (let s = S0, i = 0; s < S1; s += 4, i++) {
-      road.quad(onRoad(s, -ROAD_HALF, 0.05), onRoad(s, ROAD_HALF, 0.05), onRoad(s + 4, -ROAD_HALF, 0.05), onRoad(s + 4, ROAD_HALF, 0.05), i % 2 ? RA : RB)
-      if (i % 3 === 0) dash.quad(onRoad(s, -0.13, 0.08), onRoad(s, 0.13, 0.08), onRoad(s + 4, -0.13, 0.08), onRoad(s + 4, 0.13, 0.08), DC)
+      // The bridge is out: no road between the banks, and the road climbs a ramp on each side.
+      if (this.jump && s >= JUMP.lip && s < JUMP_FAR) continue
+      const u0 = this.jump ? rampLift(s) : 0, u1 = this.jump ? rampLift(s + 4) : 0
+      road.quad(onRoad(s, -ROAD_HALF, 0.05 + u0), onRoad(s, ROAD_HALF, 0.05 + u0), onRoad(s + 4, -ROAD_HALF, 0.05 + u1), onRoad(s + 4, ROAD_HALF, 0.05 + u1), u0 + u1 > 0 ? (i % 2 ? PA : PB) : i % 2 ? RA : RB)
+      if (i % 3 === 0 && u0 + u1 === 0) dash.quad(onRoad(s, -0.13, 0.08 + u0), onRoad(s, 0.13, 0.08 + u0), onRoad(s + 4, -0.13, 0.08 + u1), onRoad(s + 4, 0.13, 0.08 + u1), DC)
     }
     this.scene.add(road.mesh(roadMat), dash.mesh(dashMat))
+    if (this.jump) this.buildRiver()
 
     /* trees */
     const flat = (g: THREE.BufferGeometry) => { const n = g.toNonIndexed(); n.computeVertexNormals(); g.dispose(); return n }
@@ -333,7 +400,8 @@ export class ChaseRenderer {
     ordered.forEach((t, i) => {
       dummy.position.set(cx(t.s) + t.lat, ground(t.s, t.lat) - 0.3, -t.s)
       dummy.rotation.set(0, t.rot, 0)
-      dummy.scale.set(t.scale, t.scale * t.tall, t.scale)
+      const inRiver = this.jump && t.s > JUMP.lip - 6 && t.s < JUMP_FAR + 6
+      dummy.scale.set(inRiver ? 0 : t.scale, inRiver ? 0 : t.scale * t.tall, inRiver ? 0 : t.scale)
       dummy.updateMatrix()
       cones.setMatrixAt(i, dummy.matrix)
       trunks.setMatrixAt(i, dummy.matrix)
@@ -346,11 +414,13 @@ export class ChaseRenderer {
     /* telegraph poles (right), fence posts (left), barns, sign posts */
     const props = new Builder()
     for (const pole of SCENERY.poles) {
+      if (this.jump && pole.s > JUMP.lip - 6 && pole.s < JUMP_FAR + 6) continue
       const p = onRoad(pole.s, POLE_LAT)
       props.add(new THREE.CylinderGeometry(0.13, 0.18, 7.6, 5), 0x3d2c22, p.x, p.y + 3.8, p.z)
       props.box(1.9, 0.14, 0.14, 0x3d2c22, p.x, p.y + 6.9, p.z)
     }
     for (let s = 430; s < RUN + 380; s += 8) {
+      if (this.jump && s > JUMP.lip - 6 && s < JUMP_FAR + 6) continue
       const p = onRoad(s, -7.3)
       props.box(0.14, 1.0, 0.14, 0x4a382b, p.x, p.y + 0.5, p.z)
     }
@@ -383,6 +453,85 @@ export class ChaseRenderer {
     sign.position.copy(onRoad(RUN, 0, 6.2))
     sign.rotation.y = -Math.atan(dcx(RUN))
     this.scene.add(sign)
+  }
+
+  /** The river, the timber under both ramps, the stumps of the old bridge, and the warning signs. */
+  private buildRiver(): void {
+    const water = new Builder()
+    const W1 = new THREE.Color(0x4f7d84), W2 = new THREE.Color(0x456f78)
+    const y = this.waterY()
+    const s0 = JUMP.lip - 5, s1 = JUMP_FAR + 5
+    for (let lat = -240, i = 0; lat < 240; lat += 12, i++) {
+      water.quad(
+        v3(cx(s0) + lat, y, -s0), v3(cx(s0) + lat + 12, y, -s0),
+        v3(cx(s1) + lat, y, -s1), v3(cx(s1) + lat + 12, y, -s1), i % 2 ? W1 : W2,
+      )
+    }
+    this.scene.add(water.mesh(this.glow))
+
+    const timber = new Builder()
+    const TIMBER = 0x5a4130, DARK = 0x3d2c22
+    for (const [from, to] of [[JUMP_START, JUMP.lip], [JUMP_FAR, JUMP_END]]) {
+      // Trestles under the ramp: a pair of posts and a cross-beam every two metres, as tall as the ramp is there.
+      for (let s = from + 1; s < to; s += 2) {
+        const h = rampLift(s)
+        if (h < 0.5) continue
+        const ry = -Math.atan(dcx(s))
+        for (const lat of [-ROAD_HALF + 0.3, ROAD_HALF - 0.3]) {
+          const p = onRoad(s, lat)
+          timber.box(0.32, h, 0.32, DARK, p.x, p.y + h / 2, p.z, ry)
+        }
+        const mid = onRoad(s, 0)
+        timber.box(ROAD_HALF * 2, 0.26, 0.3, TIMBER, mid.x, mid.y + h - 0.2, mid.z, ry)
+      }
+      // A plank edge at the open end.
+      const end = from === JUMP_START ? JUMP.lip : JUMP_FAR
+      const e = onRoad(end, 0)
+      timber.box(ROAD_HALF * 2 + 0.3, 0.3, 0.5, TIMBER, e.x, e.y + JUMP.rampRise - 0.1, e.z, -Math.atan(dcx(end)))
+    }
+    // Tall marker posts with red tops at the four corners of the gap, to aim between.
+    for (const end of [JUMP.lip, JUMP_FAR]) {
+      for (const lat of [-ROAD_HALF - 0.2, ROAD_HALF + 0.2]) {
+        const p = onRoad(end, lat)
+        timber.box(0.3, JUMP.rampRise + 3, 0.3, DARK, p.x, p.y + (JUMP.rampRise + 3) / 2, p.z)
+        timber.box(0.5, 0.9, 0.5, 0xb3261a, p.x, p.y + JUMP.rampRise + 2.9, p.z)
+      }
+    }
+    // What is left of the bridge: broken piers standing in the water.
+    for (const [s, lat, h] of [[JUMP.lip + 5, -3.6, 3.4], [JUMP.lip + 5, 3.6, 2.6], [JUMP_FAR - 5, -3.6, 2.2], [JUMP_FAR - 5, 3.6, 3.8]]) {
+      const p = onRoad(s, lat)
+      timber.box(0.7, h, 0.7, 0x6b6257, p.x, p.y - JUMP.waterDrop - 1 + h / 2, p.z)
+    }
+    this.scene.add(timber.mesh(this.body))
+
+    const mph = Math.ceil(JUMP_MIN_SPEED * 2.237)
+    this.roadSign('BRIDGE OUT', JUMP.lip - 190, 7.4)
+    this.roadSign(`JUMP ${mph} MPH`, JUMP.lip - 95, 7.4)
+  }
+
+  /** A board on two posts beside the road, facing the driver. */
+  private roadSign(text: string, s: number, lat: number): void {
+    const cv = document.createElement('canvas')
+    cv.width = 512; cv.height = 160
+    const g2 = cv.getContext('2d')
+    if (g2) {
+      g2.fillStyle = '#d9b23c'; g2.fillRect(0, 0, 512, 160)
+      g2.strokeStyle = '#1b1411'; g2.lineWidth = 10; g2.strokeRect(8, 8, 496, 144)
+      g2.fillStyle = '#1b1411'; g2.font = 'bold 76px Georgia, "Times New Roman", serif'
+      g2.textAlign = 'center'; g2.textBaseline = 'middle'
+      g2.fillText(text, 256, 84, 470)
+    }
+    const tex = new THREE.CanvasTexture(cv)
+    tex.colorSpace = THREE.SRGBColorSpace
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 1.7), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }))
+    board.position.copy(onRoad(s, lat, 3.1))
+    board.rotation.y = -Math.atan(dcx(s))
+    const posts = new Builder()
+    for (const side of [-2.2, 2.2]) {
+      const p = onRoad(s, lat + side)
+      posts.box(0.2, 3.9, 0.2, 0x2f2622, p.x, p.y + 1.95, p.z - 0.05)
+    }
+    this.scene.add(board, posts.mesh(this.body))
   }
 
   /** Buildings by the police stop; more and taller in bigger cities. */

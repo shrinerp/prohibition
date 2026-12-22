@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { type ChaseResult, type PopulationTier } from '../chase/constants'
 import { RUN, clamp } from '../chase/road'
 import { CHASE_STEP, chaseResult, createChase, stepChase, type ChaseEvent } from '../chase/sim'
+import { JUMP, JUMP_MIN_SPEED } from '../chase/jump'
 import { ChaseRenderer } from '../chase/render'
 import { QUALITY_LEVELS, QualityGovernor } from '../chase/quality'
 
@@ -14,6 +15,8 @@ import { QUALITY_LEVELS, QualityGovernor } from '../chase/quality'
  */
 
 export interface GetawayChaseProps {
+  /** The bridge is out: a river to jump part-way along. Only The Getaway asks for it. */
+  jump?: boolean
   /** Vehicle id from the stopped vehicle, e.g. 'workhorse'. */
   vehicle: string
   /** Units aboard the stopped vehicle. */
@@ -44,7 +47,10 @@ function eventText(e: ChaseEvent): string | null {
       return e.crateSmashed ? `${what} A crate smashed.` : what
     }
     case 'rammed': return 'Rammed'
-    case 'cop_wrecked': return e.by === 'crate' ? 'A police car spun out' : 'A police car hit traffic'
+    case 'cop_wrecked': return e.by === 'crate' ? 'A police car spun out' : e.by === 'river' ? 'A police car is in the river' : 'A police car hit traffic'
+    case 'jump_ahead': return `Bridge out — jump it at ${Math.ceil(JUMP_MIN_SPEED * MPH)} mph`
+    case 'landed': return 'Made it'
+    case 'splash': return e.cratesLost > 0 ? `In the river. ${e.cratesLost} ${e.cratesLost === 1 ? 'crate' : 'crates'} lost.` : 'In the river'
     case 'county_line_ahead': return 'County line ahead'
     case 'finished': return e.escaped ? 'County line' : 'Pinched'
     default: return null
@@ -53,6 +59,7 @@ function eventText(e: ChaseEvent): string | null {
 
 export default function GetawayChase(props: GetawayChaseProps) {
   const { vehicle, cargo, heat, populationTier, seed } = props
+  const jump = !!props.jump
   const coarsePointer = () => typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
   const [touchSeen, setTouchSeen] = useState(coarsePointer)
   const showPads = props.touchControls ?? touchSeen
@@ -88,7 +95,9 @@ export default function GetawayChase(props: GetawayChaseProps) {
     const stage = stageRef.current
     if (!stage) return
     const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const sim = createChase({ vehicle, cargo, heat, populationTier, seed })
+    const sim = createChase({ vehicle, cargo, heat, populationTier, seed, jump })
+    // Development only: lets the chase be inspected and positioned from the console.
+    if (import.meta.env.DEV) (window as unknown as { __chase?: unknown }).__chase = sim
 
     // Phones start one step down; the governor lowers it further if frames run slow.
     const governor = new QualityGovernor(coarsePointer() ? 1 : 0)
@@ -120,7 +129,12 @@ export default function GetawayChase(props: GetawayChaseProps) {
 
     const drawHud = () => {
       const P = sim.player
-      if (mphRef.current) mphRef.current.textContent = String(Math.round(P.v * MPH))
+      if (mphRef.current) {
+        mphRef.current.textContent = String(Math.round(P.v * MPH))
+        // Coming up to the river, the speed shows red until it is enough to clear it.
+        const approaching = jump && P.s > JUMP.lip - JUMP.warnDistance && P.s < JUMP.lip
+        mphRef.current.style.color = approaching ? (P.v >= JUMP_MIN_SPEED ? '#86efac' : '#f87171') : ''
+      }
       if (cratesRef.current) cratesRef.current.textContent = String(P.cargo)
       if (meterRef.current) meterRef.current.style.width = `${(sim.meter * 100).toFixed(1)}%`
       if (meDotRef.current) meDotRef.current.style.left = `${clamp(P.s / RUN, 0, 1) * 100}%`
@@ -274,7 +288,7 @@ export default function GetawayChase(props: GetawayChaseProps) {
       cleanups.forEach(fn => fn())
       renderer.dispose()
     }
-  }, [vehicle, cargo, heat, populationTier, seed])
+  }, [vehicle, cargo, heat, populationTier, seed, jump])
 
   const copCount = heat < 35 ? 1 : heat < 70 ? 2 : 3
   const panel = 'bg-stone-900/80 border border-amber-700/40'
