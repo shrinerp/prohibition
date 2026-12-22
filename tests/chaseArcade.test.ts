@@ -176,17 +176,9 @@ describe('arcade stops', async () => {
     }
   })
 
-  it('everyone at a stop has a name, a greeting and things to ask that they answer', () => {
+  it('everyone at a stop has a name and a portrait the site serves', () => {
     for (const stop of STOPS) {
       expect(stop.speaker.length, stop.id).toBeGreaterThan(3)
-      expect(stop.greeting.length, stop.id).toBeGreaterThan(40)
-      expect(stop.talk.length, stop.id).toBeGreaterThanOrEqual(2)
-      expect(new Set(stop.talk.map(l => l.ask)).size).toBe(stop.talk.length)
-      for (const line of stop.talk) {
-        expect(line.ask.length).toBeGreaterThan(8)
-        expect(line.reply.length).toBeGreaterThan(30)
-      }
-      // A portrait that is named must be a file the site serves.
       expect(stop.portrait, stop.id).toMatch(/^\/characters\/stops\/[a-z_]+\.jpg$/)
       expect(existsSync(`src/frontend/public${stop.portrait}`), stop.portrait).toBe(true)
     }

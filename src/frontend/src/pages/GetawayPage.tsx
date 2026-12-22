@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import GetawayChaseLazy from '../components/GetawayChaseLazy'
 import {
   ARCADE_VEHICLES, applyLeg, legHeat, legSetup, legTier, loadBests, narrate, newRun, newRunSeed, recordRun,
@@ -42,16 +42,6 @@ const cars = (heat: number) => { const n = chasePoliceCount(heat); return `${n} 
 
 type Stage = 'menu' | 'driving' | 'crossed' | 'over'
 
-/** One line of a conversation at a stop. */
-function Said({ who, text, mine }: { who: string; text: string; mine?: boolean }) {
-  return (
-    <div className={`flex-1 rounded-lg px-3 py-2 ${mine ? 'ml-8 bg-stone-800/50 border border-stone-700' : 'mr-4 bg-stone-950/60 border border-stone-800'}`}>
-      <p className={`text-[11px] uppercase tracking-wider font-bold ${mine ? 'text-stone-500' : 'text-amber-600'}`}>{who}</p>
-      <p className={`text-sm leading-relaxed mt-0.5 ${mine ? 'text-stone-300 italic' : 'text-stone-100'}`}>{mine ? text : `“${text}”`}</p>
-    </div>
-  )
-}
-
 /**
  * Development only: `/getaway?preview=crossed` (optionally `&seed=`) opens on the
  * stop after a first leg, so the writing can be read without driving to it.
@@ -74,16 +64,12 @@ export default function GetawayPage() {
   const [bests, setBests] = useState<Record<string, ArcadeBest>>(() => loadBests(storage()))
   const [newBest, setNewBest] = useState(false)
   const [dealt, setDealt] = useState<StopChoice | null>(null)
-  /** Which of the stop's lines the driver has said, in the order they were said. */
-  const [asked, setAsked] = useState<number[]>([])
   const [unavailable, setUnavailable] = useState(() => !webglAvailable())
 
   const leg = run.legs + 1
   const setup = useMemo(() => legSetup(run.vehicle, leg, runSeed, run.heatOffset), [run.vehicle, leg, runSeed, run.heatOffset])
   const stop = useMemo(() => stopFor(runSeed, Math.max(1, run.legs)), [runSeed, run.legs])
   const nextHeat = legHeat(leg, run.heatOffset)
-  // A new stop starts a new conversation.
-  useEffect(() => { setAsked([]) }, [runSeed, run.legs])
 
   const deal = (choice: StopChoice) => {
     if (dealt || !canAfford(run, choice)) return
@@ -213,39 +199,10 @@ export default function GetawayPage() {
             {/* The stop: who is waiting past the county line, and what they want */}
             <div className="border-t border-stone-800 pt-4 space-y-3">
               <p className="text-xs text-amber-500 uppercase tracking-wider font-bold">{stop.place}</p>
-              <p className="text-sm text-stone-300 leading-relaxed">{stop.scene}</p>
-
-              {/* The conversation: they speak, you can ask, they answer. Talk costs nothing. */}
-              <div className="space-y-2.5" aria-live="polite">
-                <div className="flex items-start gap-3">
-                  {stop.portrait && (
-                    <img src={stop.portrait} alt={stop.speaker} loading="lazy" className="w-24 h-24 sm:w-40 sm:h-40 rounded-lg object-cover border border-stone-700 shadow-lg shrink-0" />
-                  )}
-                  <Said who={stop.speaker} text={stop.greeting} />
-                </div>
-                {asked.map(i => (
-                  <div key={i} className="space-y-2.5">
-                    <Said who="You" text={stop.talk[i].ask} mine />
-                    <Said who={stop.speaker} text={stop.talk[i].reply} />
-                  </div>
-                ))}
-                {!dealt && asked.length < stop.talk.length && (
-                  <div className="flex flex-wrap gap-2 pt-0.5">
-                    {stop.talk.map((line, i) => asked.includes(i) ? null : (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => setAsked(a => [...a, i])}
-                        className="text-left text-xs sm:text-sm italic text-amber-200/90 border border-amber-900/70 hover:border-amber-600 bg-amber-950/20 rounded-full px-3 py-1.5 transition cursor-pointer"
-                      >
-                        “{line.ask}”
-                      </button>
-                    ))}
-                  </div>
-                )}
+              <div className="flex items-start gap-3 sm:gap-4">
+                <img src={stop.portrait} alt={stop.speaker} loading="lazy" className="w-24 h-24 sm:w-40 sm:h-40 rounded-lg object-cover border border-stone-700 shadow-lg shrink-0" />
+                <p className="text-sm text-stone-300 leading-relaxed">{stop.scene}</p>
               </div>
-
-              {!dealt && <p className="text-xs text-stone-500 uppercase tracking-wider font-bold pt-1">What do you do?</p>}
               {dealt ? (
                 <div className="bg-stone-950/50 rounded-lg px-3 py-3">
                   <p className="text-xs text-stone-500 uppercase tracking-wider font-bold">{dealt.label}</p>
