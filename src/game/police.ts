@@ -119,7 +119,7 @@ export function resolveBribe(bribeCost: number): BribeResult {
 
 /**
  * Resolve a Run attempt.
- * Roll 2d6: beat 8 → escape (heat +5 for the chase), fail → Jail 2 seasons (+30 heat).
+ * Roll 2d6: beat 8 → escape (heat +5 for the chase), fail → Jail 2 seasons (heat +HEAT_CHANGES.runFail).
  */
 export function resolveRun(roll: number): RunResult {
   if (roll > 8) {

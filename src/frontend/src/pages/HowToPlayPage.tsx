@@ -316,7 +316,8 @@ export default function HowToPlayPage() {
               {[
                 ['+5–15',  'Moving through cities (road travel)'],
                 ['+15',   'Stealing inventory from a rival'],
-                ['+10–20','Police encounter (running from cops)'],
+                ['+5',    'Running from a police stop and getting away'],
+                ['+25',   'Running from a police stop and getting caught'],
                 ['varies','Passive heat from high-tier stills each season'],
               ].map(([amount, action]) => (
                 <div key={action as string} className="flex gap-3 text-xs">
@@ -332,7 +333,7 @@ export default function HowToPlayPage() {
               {[
                 ['Submit',  'Pay a fine, lose some cargo, lose your turn. Heat drops significantly.', 'text-amber-400'],
                 ['Bribe',   'Pay the officer a spot bribe. Keep your cargo and continue. Expensive at high heat.', 'text-green-400'],
-                ['Run',     'Risk it. If you escape, no penalty. If caught, you\'re jailed for multiple seasons.', 'text-red-400'],
+                ['Run',     'Risk it — drive the getaway yourself or roll the dice. Escape costs a little heat. If caught, you\'re jailed for 2 seasons.', 'text-red-400'],
               ].map(([opt, desc, color]) => (
                 <div key={opt as string} className="bg-stone-900 border border-stone-700 rounded-lg p-3">
                   <p className={`font-bold text-sm mb-1 ${color as string}`}>{opt as string}</p>
@@ -340,6 +341,47 @@ export default function HowToPlayPage() {
                 </div>
               ))}
             </div>
+            <Rule>
+              <strong className="text-stone-200">Making a run for it.</strong> You choose how the run is decided. Either way, getting away adds <strong className="text-stone-200">+5 heat</strong>, and getting caught means <strong className="text-stone-200">2 seasons in jail and +25 heat</strong>.
+            </Rule>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="bg-stone-900 border border-stone-700 rounded-lg p-3">
+                <p className="font-bold text-sm mb-1 text-red-400">Drive it</p>
+                <p className="text-stone-400 text-xs leading-relaxed">
+                  Drive the stopped vehicle to the county line, about 0.7 miles away, before the police pin you. Your skill decides the outcome.
+                </p>
+              </div>
+              <div className="bg-stone-900 border border-stone-700 rounded-lg p-3">
+                <p className="font-bold text-sm mb-1 text-red-400">Roll the dice</p>
+                <p className="text-stone-400 text-xs leading-relaxed">
+                  Roll two dice. A 9 or higher gets you away — a little better than 1 chance in 4. You keep all your cargo either way.
+                </p>
+              </div>
+            </div>
+            <div className="bg-stone-900 border border-stone-700 rounded-lg p-4 space-y-1.5">
+              <p className="text-xs text-stone-500 uppercase tracking-wider font-bold mb-2">Driving the getaway</p>
+              {[
+                ['Steer',    'Arrow keys or A / D. On a phone, hold the left or right side of the screen. The car accelerates by itself.'],
+                ['Brake',    'Down arrow or S.'],
+                ['Dump',     'Space, or the "Dump a crate" button, throws a crate off the back. A lighter car is faster, and a police car that hits the crate is knocked out of the chase for a few seconds.'],
+                ['Caught',   'A police car that stays on your bumper fills the "On your bumper" meter. When it is full, you are caught. Pull away and it drains.'],
+                ['Crashes',  'Hitting a tree, a pole or another car slows you right down and smashes one crate. Leaving the road also slows you.'],
+                ['Police',   'More heat means faster police and more of them: one car below 35 heat, two below 70, three at 70 and above.'],
+                ['Your car', 'A faster vehicle has a higher top speed. A full load slows it, which is why dumping helps.'],
+                ['Traffic',  'Bigger cities put more traffic on the road. Police can crash into it too.'],
+              ].map(([term, desc]) => (
+                <div key={term} className="flex gap-3 text-xs">
+                  <span className="text-amber-400 font-bold w-16 flex-shrink-0">{term}</span>
+                  <span className="text-stone-400">{desc}</span>
+                </div>
+              ))}
+            </div>
+            <Callout color="amber">
+              <strong>What you lose:</strong> Every crate you dump or smash is gone for good, whether or not you get away — one unit each, taken from the vehicle that was stopped. Getting caught costs you no further cargo.
+            </Callout>
+            <Rule>
+              Once you start driving, you can't start over: if you leave the chase before it ends, "Drive it" is no longer offered for that stop, though you can still submit, bribe or roll the dice. Finish the drive in one go — if the result takes too long to arrive, the dice decide instead. If your device can't show the chase, only the dice are offered.
+            </Rule>
             <Callout color="red">
               <strong>Jail:</strong> If you're sent to jail, you skip multiple turns but can still submit free actions (buy, sell, upgrade) from your cell. You just can't move.
             </Callout>
