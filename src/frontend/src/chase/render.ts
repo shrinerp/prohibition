@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
+import { planRoadside, ROADSIDE, type Billboard, type Still } from './roadside'
 import { DIRT, POLE_LAT, ROAD_HALF, RUN, SCENERY, clamp, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, trackSlope, useCourse, type DirtTrack } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import type { ChaseSim, DroppedCrate } from './sim'
@@ -134,6 +135,7 @@ export class ChaseRenderer {
     this.buildSky()
     this.buildWorld()
     this.buildTown(sim)
+    this.buildRoadside(sim)
 
     this.player = this.buildPlayer(sim.vehicle)
     this.scene.add(this.player.group)
@@ -582,6 +584,130 @@ export class ChaseRenderer {
       posts.box(0.2, 3.9, 0.2, 0x2f2622, p.x, p.y + 1.95, p.z - 0.05)
     }
     this.scene.add(board, posts.mesh(this.body))
+  }
+
+  /* ---------- billboards and stills ---------- */
+
+  private buildRoadside(sim: ChaseSim): void {
+    const plan = planRoadside(sim.course, sim.params.seed, this.jump)
+    const wood = new Builder(), glow = new Builder()
+    for (const b of plan.billboards) this.billboard(b, wood)
+    for (const st of plan.stills) this.still(st, wood, glow)
+    if (!wood.empty) this.scene.add(wood.mesh(this.body))
+    if (!glow.empty) this.scene.add(glow.mesh(this.glow))
+  }
+
+  /** A painted board on two tall legs, angled a little towards oncoming drivers. */
+  private billboard(b: Billboard, wood: Builder): void {
+    const PAINT = {
+      temperance: { board: '#efe6cf', ink: '#1b1411', rule: '#1b1411' },
+      law: { board: '#d8c79a', ink: '#2a1a12', rule: '#7a1f17' },
+      advert: { board: '#7a1f17', ink: '#f3e3b5', rule: '#f3e3b5' },
+    }[b.style]
+    const cv = document.createElement('canvas')
+    cv.width = 768; cv.height = 384
+    const g = cv.getContext('2d')
+    if (g) {
+      g.fillStyle = PAINT.board; g.fillRect(0, 0, 768, 384)
+      // Weathering: a few faint streaks, so it does not look freshly printed.
+      g.globalAlpha = 0.07; g.fillStyle = '#000'
+      for (let i = 0; i < 9; i++) g.fillRect((i * 97 + b.s * 13) % 768, 0, 5 + (i % 3) * 4, 384)
+      g.globalAlpha = 1
+      g.strokeStyle = PAINT.rule; g.lineWidth = 12; g.strokeRect(14, 14, 740, 356)
+      g.fillStyle = PAINT.ink; g.textAlign = 'center'; g.textBaseline = 'middle'
+      const n = b.lines.length
+      const sizes = n === 1 ? [112] : n === 2 ? [96, 60] : [92, 54, 54]
+      const ys = n === 1 ? [192] : n === 2 ? [150, 262] : [112, 210, 290]
+      b.lines.forEach((line, i) => {
+        g.font = `bold ${sizes[i]}px Georgia, "Times New Roman", serif`
+        g.fillText(line, 384, ys[i], 690)
+      })
+    }
+    const tex = new THREE.CanvasTexture(cv)
+    tex.colorSpace = THREE.SRGBColorSpace
+    const W = ROADSIDE.boardHalfWidth * 2, H = W / 2
+    const base = ground(b.s, b.lat), cxs = cx(b.s) + b.lat
+    // Faces back down the road, turned in slightly so it reads from the driving seat.
+    const yaw = -Math.atan(dcx(b.s)) + b.side * 0.32
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex }))
+    board.position.set(cxs, base + 3.3 + H / 2, -b.s)
+    board.rotation.y = yaw
+    this.scene.add(board)
+    const ax = Math.cos(yaw), az = -Math.sin(yaw)
+    wood.box(W + 0.3, H + 0.3, 0.16, 0x2f2622, cxs - az * 0.1, base + 3.3 + H / 2, -b.s - ax * 0.1, yaw)
+    for (const k of [-0.36, 0.36]) {
+      const x = cxs + ax * W * k, z = -b.s + az * W * k
+      wood.box(0.28, 3.6 + H, 0.28, 0x3d2c22, x - az * 0.25, ground(b.s, b.lat + k * W) + (3.6 + H) / 2 - 0.3, z - ax * 0.25, yaw)
+    }
+  }
+
+  /**
+   * A pot still in the trees: a stone firebox, a copper pot and cap, an arm across to the worm
+   * barrel, and the barrels and jugs it fills. A raided one is cold, tipped over and posted.
+   */
+  private still(st: Still, wood: Builder, glow: Builder): void {
+    const COPPER = 0xb5693a, COPPER_DARK = 0x8a4c2a, STONE = 0x6b625a, OAK = 0x6a4a2c, HOOP = 0x2c2421
+    const y = ground(st.s, st.lat), ox = cx(st.s) + st.lat, oz = -st.s
+    const c = Math.cos(st.turn), n = Math.sin(st.turn)
+    // Local (right, forward) offsets, turned by the still's own facing.
+    const at = (r: number, f: number) => ({ x: ox + r * c + f * n, z: oz - r * n + f * c })
+    const barrel = (r: number, f: number, tipped = false, up = 0) => {
+      const p = at(r, f)
+      if (tipped) {
+        wood.add(new THREE.CylinderGeometry(0.42, 0.42, 1.1, 8), OAK, p.x, y + 0.42 + up, p.z, 0, st.turn + r, Math.PI / 2)
+      } else {
+        wood.add(new THREE.CylinderGeometry(0.4, 0.4, 1.1, 8), OAK, p.x, y + 0.55 + up, p.z)
+        wood.add(new THREE.CylinderGeometry(0.43, 0.43, 0.08, 8), HOOP, p.x, y + 0.25 + up, p.z)
+        wood.add(new THREE.CylinderGeometry(0.43, 0.43, 0.08, 8), HOOP, p.x, y + 0.85 + up, p.z)
+      }
+    }
+    const pot = at(0, 0), worm = at(2.6, 0.2)
+    wood.box(2.0, 0.8, 2.0, STONE, pot.x, y + 0.4, pot.z, st.turn)
+    if (st.raided) {
+      // Pot rolled off its firebox with an axe hole in it; barrels stove in and lying where they fell.
+      const lying = at(-1.6, 0.9)
+      wood.add(new THREE.CylinderGeometry(0.85, 0.95, 1.5, 9), COPPER_DARK, lying.x, y + 0.85, lying.z, 0, st.turn + 0.5, Math.PI / 2)
+      wood.box(0.5, 0.5, 0.08, 0x1a1412, lying.x, y + 1.2, lying.z, st.turn + 0.5)
+      barrel(2.4, 0.4, true); barrel(3.4, -0.9, true); barrel(1.2, -1.8, true)
+      wood.box(0.9, 0.06, 0.6, 0x3a2a1c, at(0.6, 1.6).x, y + 0.05, at(0.6, 1.6).z, st.turn + 0.8)
+      // The notice nailed up afterwards.
+      const post = at(-0.2, 2.6)
+      wood.box(0.14, 1.9, 0.14, 0x3d2c22, post.x, y + 0.95, post.z)
+      wood.box(1.3, 0.8, 0.08, 0xe9dfc4, post.x, y + 1.6, post.z, st.turn)
+      wood.box(1.1, 0.12, 0.1, 0x7a1f17, post.x, y + 1.78, post.z, st.turn)
+      wood.box(0.9, 0.07, 0.1, 0x1b1411, post.x, y + 1.55, post.z, st.turn)
+      wood.box(0.9, 0.07, 0.1, 0x1b1411, post.x, y + 1.4, post.z, st.turn)
+      return
+    }
+    // Fire in the mouth of the firebox.
+    const mouth = at(0, 1.02)
+    glow.box(0.9, 0.42, 0.1, 0xff8a2b, mouth.x, y + 0.32, mouth.z, st.turn)
+    glow.box(0.5, 0.24, 0.12, 0xffd27a, mouth.x, y + 0.26, mouth.z, st.turn)
+    wood.add(new THREE.CylinderGeometry(0.85, 0.95, 1.5, 9), COPPER, pot.x, y + 1.55, pot.z)
+    wood.add(new THREE.ConeGeometry(0.85, 0.8, 9), COPPER, pot.x, y + 2.7, pot.z)
+    wood.add(new THREE.CylinderGeometry(0.16, 0.16, 0.5, 6), COPPER_DARK, pot.x, y + 3.2, pot.z)
+    // The arm from the cap across to the worm barrel, sloping down.
+    const mid = at(1.3, 0.1)
+    wood.add(new THREE.CylinderGeometry(0.09, 0.09, 2.9, 5), COPPER_DARK, mid.x, y + 2.7, mid.z, 0, st.turn, Math.PI / 2 - 0.42)
+    wood.add(new THREE.CylinderGeometry(0.62, 0.55, 1.5, 9), OAK, worm.x, y + 0.75, worm.z)
+    wood.add(new THREE.CylinderGeometry(0.65, 0.65, 0.09, 9), HOOP, worm.x, y + 0.4, worm.z)
+    wood.add(new THREE.CylinderGeometry(0.66, 0.66, 0.09, 9), HOOP, worm.x, y + 1.15, worm.z)
+    barrel(4.2, -0.6); barrel(5.0, 0.1); barrel(4.6, -0.2, false, 1.1)
+    // Jugs by the worm, and a stack of cordwood for the fire.
+    for (const [r, f] of [[3.0, 1.3], [3.4, 1.5], [2.7, 1.6]] as const) {
+      const p = at(r, f)
+      wood.add(new THREE.CylinderGeometry(0.16, 0.2, 0.42, 6), 0xcfc2a0, p.x, y + 0.21, p.z)
+      wood.add(new THREE.CylinderGeometry(0.06, 0.06, 0.14, 5), 0x4a382b, p.x, y + 0.49, p.z)
+    }
+    for (let i = 0; i < 4; i++) {
+      const p = at(-1.9, -0.5 + (i % 2) * 0.35)
+      wood.add(new THREE.CylinderGeometry(0.13, 0.13, 1.3, 5), 0x4a382b, p.x, y + 0.14 + Math.floor(i / 2) * 0.26, p.z, 0, st.turn, Math.PI / 2)
+    }
+    // A thin line of smoke above the trees: what gives a still away.
+    for (let i = 0; i < 6; i++) {
+      const sz = 0.22 + i * 0.1
+      wood.box(sz, sz, sz, 0xb9ab98, pot.x + i * i * 0.07, y + 3.9 + i * 0.95, pot.z - i * 0.12, i * 0.7)
+    }
   }
 
   /** Buildings by the police stop; more and taller in bigger cities. */
