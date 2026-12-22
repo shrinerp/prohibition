@@ -1,0 +1,2 @@
+ALTER TABLE game_players ADD COLUMN units_stolen INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE game_players ADD COLUMN units_stolen_from INTEGER NOT NULL DEFAULT 0;
