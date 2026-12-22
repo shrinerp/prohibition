@@ -1,11 +1,19 @@
 import { CHASE } from './constants'
+import { CLASSIC_JUMP_LIP, placeJump } from './jump'
 
 /**
- * The road and the fixed scenery beside it. No rendering and no DOM: the
- * simulation and the renderer both read from here so they always agree.
+ * The road and the scenery beside it. No rendering and no DOM: the simulation
+ * and the renderer both read from here so they always agree.
  *
  * Coordinates: `s` is metres travelled from the police stop, `lat` is metres
  * to the right of the centre line.
+ *
+ * A *course* is one particular road: how it winds and rolls, what stands
+ * beside it, where the river is and where the dirt roads leave and rejoin.
+ * The classic course is fixed, so it can be learned and tested against. Any
+ * other course is made from a seed, and the same seed always makes the same
+ * road. One course is in use at a time (`useCourse`); a chase puts its own in
+ * use before every step, so two chases can run side by side.
  */
 
 export const RUN = CHASE.runLength
@@ -28,10 +36,213 @@ export function rng(seed: number): () => number {
   }
 }
 
+export interface Tree { s: number; lat: number; scale: number; tall: number; rot: number; tint: number }
+export interface Pole { s: number; lat: number }
+export interface Obstacle { s: number; lat: number; r: number; kind: 'tree' | 'pole' }
+export interface Scenery { trees: Tree[]; poles: Pole[]; obstacles: Obstacle[] }
+
+/** Two sine waves added together: amplitude, wavelength and phase of each. */
+export interface Wave { a1: number; l1: number; p1: number; a2: number; l2: number; p2: number }
+
+/** A dirt road that leaves the road on one side, runs beside it out of sight, and rejoins. */
+export interface DirtTrack {
+  from: number
+  to: number
+  /** 1 leaves to the right, -1 to the left. */
+  side: 1 | -1
+}
+
+export interface Course {
+  /** The seed it was made from; null for the classic course. */
+  seed: number | null
+  curve: Wave
+  hill: Wave
+  /** Shifts the rolling of the land either side of the road. */
+  landPhase: number
+  scenerySeed: number
+  /** Where the river is, or null if this road has a bridge that still stands. */
+  jumpLip: number | null
+  tracks: DirtTrack[]
+  scenery: Scenery
+}
+
+export const POLE_LAT = 7.6
+
+/** Shape of every dirt road. */
+export const DIRT = {
+  /** How far from the centre line the track runs once it is clear of the road. */
+  offset: 14,
+  /** Length of the stretch over which it leaves, and later rejoins, the road. */
+  easeLength: 100,
+  /** Half the width that counts as being on it. */
+  halfWidth: 3.6,
+  /** Where its centre sits at the very start and end: in the lane on that side. */
+  startLat: 2.5,
+  /** How far before the fork the driver is told about it. */
+  warnDistance: 170,
+} as const
+
+/** Centre of a dirt track at `s`, or null outside its length. */
+export function trackLat(t: DirtTrack, s: number): number | null {
+  if (s < t.from || s > t.to) return null
+  const k = Math.min(smooth((s - t.from) / DIRT.easeLength), smooth((t.to - s) / DIRT.easeLength))
+  return t.side * (DIRT.startLat + (DIRT.offset - DIRT.startLat) * k)
+}
+
+/** The dirt track whose length covers `s`, if there is one. */
+export function trackAt(s: number): DirtTrack | null {
+  for (const t of active.tracks) if (s >= t.from && s <= t.to) return t
+  return null
+}
+
+/**
+ * How firmly a point is on a dirt track, 0 to 1: 0 on the road or in the
+ * fields, 1 on the track once it has pulled clear of the road.
+ */
+export function onDirt(s: number, lat: number): number {
+  const t = trackAt(s)
+  if (!t) return 0
+  const centre = trackLat(t, s) as number
+  if (Math.abs(lat - centre) > DIRT.halfWidth) return 0
+  return smooth((Math.abs(centre) - ROAD_HALF) / (DIRT.offset - ROAD_HALF - 2))
+}
+
+/** How far out a car can get at `s` on the side `lat` is on: further where a dirt track runs. */
+export function latLimit(s: number, lat: number): number {
+  const t = trackAt(s)
+  if (!t || Math.sign(lat) !== t.side) return LAT_LIMIT
+  return Math.max(LAT_LIMIT, Math.abs(trackLat(t, s) as number) + DIRT.halfWidth + 2.5)
+}
+
+function buildScenery(seed: number, tracks: DirtTrack[]): Scenery {
+  const R = rng(seed)
+  const trees: Tree[] = []
+  const poles: Pole[] = []
+  const obstacles: Obstacle[] = []
+  const nearTrack = (s: number, lat: number, within: number) => tracks.some(t => {
+    const c = trackLat(t, s)
+    return c !== null && Math.abs(lat - c) < within
+  })
+  for (let i = 0; i < 320; i++) {
+    const s = -60 + R() * (RUN + 400)
+    const side = R() < 0.5 ? -1 : 1
+    let lat = side * (9 + R() * R() * 115)
+    // Keep the town end clear so buildings have room.
+    if (s < 430 && Math.abs(lat) < 30) lat = side * (30 + R() * 60)
+    const scale = 0.8 + R() * 0.9
+    const tree = { s, lat, scale, tall: 0.85 + R() * 0.4, rot: R() * Math.PI * 2, tint: Math.floor(R() * 5) }
+    // Nothing grows in the wheel ruts.
+    if (nearTrack(s, lat, DIRT.halfWidth + 1.6)) continue
+    trees.push(tree)
+    // A tree can be hit if it is beside the road or beside a dirt track.
+    if (Math.abs(lat) < LAT_LIMIT + 0.5 || nearTrack(s, lat, DIRT.halfWidth + 5)) obstacles.push({ s, lat, r: 0.6, kind: 'tree' })
+  }
+  for (let s = 24; s < RUN + 380; s += 48) {
+    // No pole stands where a track crosses the line of them.
+    if (tracks.some(t => t.side === 1 && s > t.from - 4 && s < t.to + 4 && Math.abs((trackLat(t, clamp(s, t.from, t.to)) as number) - POLE_LAT) < DIRT.halfWidth + 1.5)) continue
+    poles.push({ s, lat: POLE_LAT })
+    obstacles.push({ s, lat: POLE_LAT, r: 0.35, kind: 'pole' })
+  }
+  return { trees, poles, obstacles }
+}
+
+/** The fixed course: the road every chase in a match is driven on. */
+export const CLASSIC: Course = {
+  seed: null,
+  curve: { a1: 16, l1: 95, p1: 0, a2: 8, l2: 43, p2: 1.3 },
+  hill: { a1: 3.2, l1: 140, p1: 0, a2: 1.4, l2: 57, p2: 0.6 },
+  landPhase: 0,
+  scenerySeed: 1921,
+  jumpLip: CLASSIC_JUMP_LIP,
+  tracks: [],
+  scenery: buildScenery(1921, []),
+}
+
+const wave = (w: Wave, s: number) => w.a1 * Math.sin(s / w.l1 + w.p1) + w.a2 * Math.sin(s / w.l2 + w.p2)
+
+/** The sharpest bend a generated road may have; the classic road's sharpest is about 0.006. */
+const MAX_BEND = 0.007
+
+/** A river lip has to fall on the road's 4 m paving joints, so the gap is cut cleanly. */
+const onJoint = (s: number) => 2 + 4 * Math.round((s - 2) / 4)
+
+/**
+ * Make a course from a seed. Every course has at least one thing on it besides
+ * the road: a river to jump, a dirt road, or both, laid out so they never overlap.
+ */
+export function makeCourse(seed: number): Course {
+  const R = rng((seed ^ 0x9e3779b9) >>> 0)
+  const TAU = Math.PI * 2
+  const curve: Wave = { a1: 12 + R() * 7, l1: 85 + R() * 30, p1: R() * TAU, a2: 5 + R() * 4, l2: 44 + R() * 12, p2: R() * TAU }
+  const hill: Wave = { a1: 2.2 + R() * 2, l1: 120 + R() * 45, p1: R() * TAU, a2: 0.8 + R() * 1.2, l2: 50 + R() * 16, p2: R() * TAU }
+  const landPhase = R() * 400
+  const scenerySeed = Math.floor(R() * 0x7fffffff) || 1
+  const side = (): 1 | -1 => (R() < 0.5 ? -1 : 1)
+  const track = (from: number, length: number): DirtTrack => ({ from: Math.round(from), to: Math.round(from + length), side: side() })
+
+  // Ease the bends until none is much sharper than the classic road's worst.
+  const shape = (c: Wave) => (q: number) => smooth(q / 120) * wave(c, q)
+  const sharpest = (c: Wave) => {
+    const f = shape(c)
+    let m = 0
+    for (let q = 0; q < RUN; q += 2) m = Math.max(m, Math.abs(f(q + 2) - 2 * f(q) + f(q - 2)) / 4)
+    return m
+  }
+  const worst = sharpest(curve)
+  if (worst > MAX_BEND) { curve.a1 *= MAX_BEND / worst; curve.a2 *= MAX_BEND / worst }
+
+  let jumpLip: number | null = null
+  const tracks: DirtTrack[] = []
+  const layout = R()
+  if (layout < 0.25) {
+    // A dirt road, then the river.
+    tracks.push(track(240 + R() * 30, 280 + R() * 40))
+    jumpLip = onJoint(720 + R() * 90)
+  } else if (layout < 0.5) {
+    // The river, then a dirt road.
+    jumpLip = onJoint(400 + R() * 60)
+    tracks.push(track(jumpLip + 100 + R() * 40, 290 + R() * 60))
+  } else if (layout < 0.7) {
+    jumpLip = onJoint(450 + R() * 330)
+  } else if (layout < 0.85) {
+    tracks.push(track(280 + R() * 250, 300 + R() * 100))
+  } else {
+    tracks.push(track(240 + R() * 30, 280 + R() * 30))
+    tracks.push(track(640 + R() * 40, 290 + R() * 50))
+  }
+  return { seed, curve, hill, landPhase, scenerySeed, jumpLip, tracks, scenery: buildScenery(scenerySeed, tracks) }
+}
+
+const made = new Map<number, Course>()
+/** The course for a seed, or the classic one when no seed is given. Courses are kept, so asking twice is cheap. */
+export function courseFor(seed: number | null | undefined): Course {
+  if (seed === null || seed === undefined) return CLASSIC
+  let c = made.get(seed)
+  if (!c) {
+    if (made.size > 12) made.clear()
+    c = makeCourse(seed)
+    made.set(seed, c)
+  }
+  return c
+}
+
+let active: Course = CLASSIC
+/** Trees and telegraph poles of the course in use. */
+export let SCENERY: Scenery = CLASSIC.scenery
+
+/** Put a course in use: every function below, and the river, now describe that road. */
+export function useCourse(course: Course): void {
+  if (course === active) return
+  active = course
+  SCENERY = course.scenery
+  placeJump(course.jumpLip ?? CLASSIC_JUMP_LIP)
+}
+export const currentCourse = (): Course => active
+
 /** Sideways position of the centre line. Straight at the stop, winding after it. */
-export const cx = (s: number) => smooth(s / 120) * (16 * Math.sin(s / 95) + 8 * Math.sin(s / 43 + 1.3))
+export const cx = (s: number) => smooth(s / 120) * wave(active.curve, s)
 /** Height of the road surface. */
-export const hy = (s: number) => 3.2 * Math.sin(s / 140) + 1.4 * Math.sin(s / 57 + 0.6)
+export const hy = (s: number) => wave(active.hill, s)
 export const dcx = (s: number) => (cx(s + 1) - cx(s - 1)) / 2
 export const dhy = (s: number) => (hy(s + 1) - hy(s - 1)) / 2
 export const ddcx = (s: number) => (cx(s + 2) - 2 * cx(s) + cx(s - 2)) / 4
@@ -40,36 +251,8 @@ export const ddcx = (s: number) => (cx(s + 2) - 2 * cx(s) + cx(s - 2)) / 4
 export function ground(s: number, lat: number): number {
   const a = Math.abs(lat)
   const t = smooth((a - 7) / 30)
-  const n = Math.sin(s * 0.021 + lat * 0.05) * 3 + Math.sin(s * 0.047 - lat * 0.031 + 2) * 2 + Math.sin(lat * 0.09 + s * 0.013) * 2.5
-  const far = smooth((a - 60) / 90) * 16 * (0.65 + 0.35 * Math.sin(s * 0.011 + (lat > 0 ? 1 : 4)))
+  const q = s + active.landPhase
+  const n = Math.sin(q * 0.021 + lat * 0.05) * 3 + Math.sin(q * 0.047 - lat * 0.031 + 2) * 2 + Math.sin(lat * 0.09 + q * 0.013) * 2.5
+  const far = smooth((a - 60) / 90) * 16 * (0.65 + 0.35 * Math.sin(q * 0.011 + (lat > 0 ? 1 : 4)))
   return hy(s) + t * n * 0.6 + far
 }
-
-export interface Tree { s: number; lat: number; scale: number; tall: number; rot: number; tint: number }
-export interface Pole { s: number; lat: number }
-export interface Obstacle { s: number; lat: number; r: number; kind: 'tree' | 'pole' }
-
-export const POLE_LAT = 7.6
-
-/** Trees and telegraph poles. Fixed for every chase so the road is learnable. */
-export const SCENERY: { trees: Tree[]; poles: Pole[]; obstacles: Obstacle[] } = (() => {
-  const R = rng(1921)
-  const trees: Tree[] = []
-  const poles: Pole[] = []
-  const obstacles: Obstacle[] = []
-  for (let i = 0; i < 320; i++) {
-    const s = -60 + R() * (RUN + 400)
-    const side = R() < 0.5 ? -1 : 1
-    let lat = side * (9 + R() * R() * 115)
-    // Keep the town end clear so buildings have room.
-    if (s < 430 && Math.abs(lat) < 30) lat = side * (30 + R() * 60)
-    const scale = 0.8 + R() * 0.9
-    trees.push({ s, lat, scale, tall: 0.85 + R() * 0.4, rot: R() * Math.PI * 2, tint: Math.floor(R() * 5) })
-    if (Math.abs(lat) < LAT_LIMIT + 0.5) obstacles.push({ s, lat, r: 0.6, kind: 'tree' })
-  }
-  for (let s = 24; s < RUN + 380; s += 48) {
-    poles.push({ s, lat: POLE_LAT })
-    obstacles.push({ s, lat: POLE_LAT, r: 0.35, kind: 'pole' })
-  }
-  return { trees, poles, obstacles }
-})()

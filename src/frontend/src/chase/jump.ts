@@ -8,8 +8,8 @@
  */
 
 export const JUMP = {
-  /** Where the take-off ramp ends and the gap begins. */
-  lip: 602,
+  /** Where the take-off ramp ends and the gap begins. Moved by `placeJump` when a course puts the river elsewhere. */
+  lip: 602 as number,
   /** Width of the river, bank to bank. */
   gap: 20,
   /** Each ramp's length and height. */
@@ -35,13 +35,24 @@ export const JUMP = {
   trafficPullOverLat: 6.6,
   /** A car in the queue keeps this far behind the one in front. */
   trafficQueueGap: 10,
-} as const
+}
 
 /** The far bank, where the landing ramp begins. */
-export const JUMP_FAR = JUMP.lip + JUMP.gap
+export let JUMP_FAR = JUMP.lip + JUMP.gap
 /** Where the take-off ramp starts and the landing ramp ends. */
-export const JUMP_START = JUMP.lip - JUMP.rampLength
-export const JUMP_END = JUMP_FAR + JUMP.rampLength
+export let JUMP_START = JUMP.lip - JUMP.rampLength
+export let JUMP_END = JUMP_FAR + JUMP.rampLength
+
+/** The lip the fixed, classic course uses. */
+export const CLASSIC_JUMP_LIP = 602
+
+/** Put the river somewhere else along the road. Everything measured from the lip moves with it. */
+export function placeJump(lip: number): void {
+  JUMP.lip = lip
+  JUMP_FAR = lip + JUMP.gap
+  JUMP_START = lip - JUMP.rampLength
+  JUMP_END = JUMP_FAR + JUMP.rampLength
+}
 
 const SIN = JUMP.rampRise / Math.hypot(JUMP.rampRise, JUMP.rampLength)
 

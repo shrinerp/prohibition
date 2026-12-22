@@ -41,16 +41,22 @@ export function newRunSeed(random: () => number = Math.random): number {
   return 1 + Math.floor(random() * 0x7ffffffe)
 }
 
-/** Everything the chase needs for one leg: a full load, hotter each time, and a river to jump. */
-export function legSetup(vehicle: string, leg: number, runSeed: number, heatOffset = 0): ChaseParams {
+/**
+ * Everything the chase needs for one leg: a full load, hotter each time, on a road made for that leg.
+ * `classic` keeps the fixed road with the river in the same place, for testing.
+ */
+export function legSetup(vehicle: string, leg: number, runSeed: number, heatOffset = 0, classic = false): ChaseParams {
   const spec = CHASE_VEHICLES[vehicle] ?? CHASE_VEHICLES.workhorse
+  const seed = ((runSeed + leg * 7919) >>> 0) % 0x7fffffff || 1
   return {
     vehicle: CHASE_VEHICLES[vehicle] ? vehicle : 'workhorse',
     cargo: spec.cargoSlots,
     heat: legHeat(leg, heatOffset),
     populationTier: legTier(leg),
-    seed: ((runSeed + leg * 7919) >>> 0) % 0x7fffffff || 1,
+    seed,
     jump: true,
+    // Every leg is a different road, unless the fixed one is asked for.
+    course: classic ? undefined : seed,
   }
 }
 
