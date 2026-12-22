@@ -151,3 +151,73 @@ describe('arcade narrator', () => {
     }
   })
 })
+
+describe('arcade stops', async () => {
+  const { STOPS, applyChoice, canAfford, stopFor } = await import('../src/frontend/src/chase/stops')
+
+  it('every stop has a place, a scene and at least two choices that say what they cost', () => {
+    expect(new Set(STOPS.map(s => s.id)).size).toBe(STOPS.length)
+    for (const stop of STOPS) {
+      expect(stop.place.length).toBeGreaterThan(5)
+      expect(stop.scene.length).toBeGreaterThan(60)
+      expect(stop.choices.length).toBeGreaterThanOrEqual(2)
+      for (const c of stop.choices) {
+        expect(c.label.length).toBeGreaterThan(3)
+        expect(c.outcome.length).toBeGreaterThan(40)
+        // The terms on the button must match what the choice really does.
+        const expected: string[] = []
+        if (c.crates) expected.push(c.crates > 0 ? `+${c.crates} crates` : `${-c.crates} crates`)
+        if (c.heat) expected.push(`heat ${c.heat > 0 ? '+' : '−'}${Math.abs(c.heat)}`)
+        if (c.nextCrateValue === 2) expected.push('Next leg pays double')
+        if (!expected.length) expected.push('No change')
+        for (const part of expected) expect(c.terms, `${stop.id}: ${c.label}`).toContain(part)
+      }
+    }
+  })
+
+  it('every stop can be left without paying, or has a choice that costs no crates', () => {
+    for (const stop of STOPS) expect(stop.choices.some(c => (c.crates ?? 0) >= 0), stop.id).toBe(true)
+  })
+
+  it('meets the same people on the same run, and never the same one twice running', () => {
+    for (const seed of [1, 77, 123456, 2147483000]) {
+      const met = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => stopFor(seed, n).id)
+      expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => stopFor(seed, n).id)).toEqual(met)
+      for (let i = 1; i < met.length; i++) expect(met[i]).not.toBe(met[i - 1])
+    }
+    const first = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(seed => stopFor(seed, 1).id))
+    expect(first.size).toBeGreaterThan(2)
+  })
+
+  it('moves crates now and heat for the rest of the run', () => {
+    const run = { ...newRun('truck'), legs: 1, delivered: 20 }
+    const paid = applyChoice(run, { label: 'x', terms: '', outcome: '', crates: -4, heat: -20 })
+    expect(paid).toMatchObject({ delivered: 16, heatOffset: -20, nextCrateValue: 1 })
+    const again = applyChoice(paid, { label: 'x', terms: '', outcome: '', heat: 15 })
+    expect(again.heatOffset).toBe(-5)
+    expect(legHeat(2, again.heatOffset)).toBe(legHeat(2) - 5)
+    expect(legSetup('truck', 2, 9, again.heatOffset).heat).toBe(legHeat(2) - 5)
+  })
+
+  it('refuses a choice the driver cannot pay for', () => {
+    const broke = { ...newRun('roadster'), legs: 1, delivered: 2 }
+    const pricey = { label: 'x', terms: '', outcome: '', crates: -3, heat: -15 }
+    expect(canAfford(broke, pricey)).toBe(false)
+    expect(applyChoice(broke, pricey)).toBe(broke)
+    expect(canAfford({ ...broke, delivered: 3 }, pricey)).toBe(true)
+  })
+
+  it('a cut load pays double on the next leg only', () => {
+    let run = applyChoice({ ...newRun('workhorse'), legs: 1, delivered: 10 }, { label: 'x', terms: '', outcome: '', nextCrateValue: 2, heat: 15 })
+    run = applyLeg(run, leg({ cargoKept: 8 }))
+    expect(run.delivered).toBe(26)
+    expect(run.nextCrateValue).toBe(1)
+    run = applyLeg(run, leg({ cargoKept: 8 }))
+    expect(run.delivered).toBe(34)
+  })
+
+  it('keeps heat within 0 to 100 whatever deals were made', () => {
+    expect(legHeat(1, -500)).toBe(0)
+    expect(legHeat(1, 500)).toBe(100)
+  })
+})
