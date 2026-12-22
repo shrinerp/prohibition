@@ -4,7 +4,7 @@ import {
   type ChaseResult, type PopulationTier,
 } from './constants'
 import {
-  DIRT, LAT_LIMIT, ROAD_HALF, RUN, SCENERY, bulgeBend, clamp, courseFor, ddcx, rng, roadPace, trackAt, trackLat, useCourse,
+  DIRT, LAT_LIMIT, ROAD_HALF, RUN, SCENERY, bulgeBend, clamp, courseFor, ddcx, onDirtRoad, rng, roadPace, trackAt, trackLat, useCourse,
   type Course, type DirtTrack,
 } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_START, jumpSurface, launchSpeedUp, overWater } from './jump'
@@ -63,9 +63,8 @@ export interface Cop {
   y: number; vy: number; air: boolean; wet: boolean
   /** True for a car that will not try the jump and fords the river instead. */
   fords: boolean
-  /** The dirt track this car has followed the player onto, if any, and the last fork it chose at. */
+  /** The dirt track this car has followed the player onto, if any. */
   track: DirtTrack | null
-  forkSeen: DirtTrack | null
 }
 
 export interface TrafficCar {
@@ -106,9 +105,8 @@ export interface ChaseSim {
     y: number; vy: number; air: boolean; wet: boolean
     /** Metres of rough ground covered since the load last lost a crate to it. */
     rough: number
-    /** The dirt road the car is on, if it took one, and the last fork it chose at. */
+    /** The dirt road the car is on, if it has been steered onto one. */
     track: DirtTrack | null
-    forkSeen: DirtTrack | null
   }
   startCargo: number
   copsWrecked: number
@@ -137,7 +135,7 @@ export function createChase(params: ChaseParams): ChaseSim {
   const cops: Cop[] = []
   const slots = [0, -2.4, 2.4]
   for (let i = 0; i < chasePoliceCount(heat); i++) {
-    cops.push({ s: -T.copHeadStart - i * T.copSpacing, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: slots[i], y: 0, vy: 0, air: false, wet: false, fords: false, track: null, forkSeen: null })
+    cops.push({ s: -T.copHeadStart - i * T.copSpacing, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: slots[i], y: 0, vy: 0, air: false, wet: false, fords: false, track: null })
   }
 
   const gap = CHASE_TRAFFIC_GAP[params.populationTier] ?? CHASE_TRAFFIC_GAP.medium
@@ -166,7 +164,7 @@ export function createChase(params: ChaseParams): ChaseSim {
     status: 'running',
     time: 0, overTime: 0, meter: 0, shake: 0,
     copTop: chasePoliceSpeed(heat, vehicle),
-    player: { s: 0, lat: 2.5, v: 14, latVel: 0, steer: 0, cargo, invuln: 0, dumpCd: 0, smashed: 0, dumped: 0, y: 0, vy: 0, air: false, wet: false, rough: 0, track: null, forkSeen: null },
+    player: { s: 0, lat: 2.5, v: 14, latVel: 0, steer: 0, cargo, invuln: 0, dumpCd: 0, smashed: 0, dumped: 0, y: 0, vy: 0, air: false, wet: false, rough: 0, track: null },
     startCargo: cargo,
     copsWrecked: 0,
     warned: false,
@@ -254,16 +252,14 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     P.lat += P.latVel * dt
     P.s += P.v * dt
   } else {
-    // At a fork the lane decides it: the lane on the dirt road's side carries straight on across the
-    // bend, the other follows the highway round. A car beside the track near its ends can still get on.
+    // The highway is the way on. A car is on the shortcut only while it has been steered onto the
+    // dirt: it joins when its wheels are on the dirt road and off the paving, and it is back on the
+    // highway as soon as it is on the paving again, which is where the dirt road ends up.
     const fork = trackAt(P.s)
-    if (!fork) { P.track = null; P.forkSeen = null }
-    else if (P.forkSeen !== fork && P.s - fork.from >= DIRT.decideAfter) {
-      P.forkSeen = fork
-      if (P.lat * fork.side > 0) P.track = fork
-    } else if (!P.track && P.forkSeen === fork && Math.abs(P.lat) > ROAD_HALF + 0.4 && Math.abs(P.lat - (trackLat(fork, P.s) as number)) < DIRT.halfWidth) {
-      P.track = fork
-    }
+    if (!fork) P.track = null
+    else if (onDirtRoad(fork, P.s, P.lat)) P.track = fork
+    // Off the dirt and back within reach of the highway, it is the highway's again.
+    else if (P.track && Math.abs(P.lat) <= LAT_LIMIT) P.track = null
     // On a dirt road, sideways is measured from the track; on the highway, from the centre line.
     const centre = P.track ? (trackLat(P.track, P.s) as number) : 0
     let local = P.lat - centre
@@ -278,11 +274,13 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     const bend = P.track ? ddcx(P.s) - bulgeBend(P.track, P.s) : ddcx(P.s)
     P.latVel += (P.steer * 24 * Math.min(1, P.v / 10) - bend * P.v * P.v * T.curvePush - P.latVel * 3.2) * dt
     local += P.latVel * dt
-    const limit = P.track ? DIRT.latLimit : LAT_LIMIT
-    if (Math.abs(local) > limit) { local = limit * Math.sign(local); P.latVel = 0 }
+    // The ditch runs along the far side of a dirt road; the side towards the highway is open field.
+    if (P.track) {
+      if (local * P.track.side > DIRT.latLimit) { local = DIRT.latLimit * P.track.side; P.latVel = 0 }
+    } else if (Math.abs(local) > LAT_LIMIT) { local = LAT_LIMIT * Math.sign(local); P.latVel = 0 }
     // The highway is the long way round a shortcut's bend; the dirt road is the straight line.
     P.s += P.v * dt * (P.track ? 1 : roadPace(P.s))
-    P.lat = (P.track ? trackLat(P.track, P.s) ?? P.track.side * DIRT.startLat : 0) + local
+    P.lat = (P.track ? trackLat(P.track, P.s) ?? P.track.side * DIRT.endLat : 0) + local
     // Rough going shakes crates off a heavy load.
     if (onTrack && Math.abs(centre) > ROAD_HALF + DIRT.halfWidth && P.cargo > CHASE_VEHICLES[sim.vehicle].cargoSlots * T.dirtSafeLoad) {
       P.rough += P.v * dt
@@ -382,13 +380,11 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
   for (const c of sim.cops) {
     c.bump -= dt
     const gap = P.s - c.s
-    // At a fork, a car close behind a player who has taken the dirt road follows; the rest keep to the highway.
+    // A car close behind a player who has turned onto the dirt road turns onto it too, if it has
+    // not yet gone far past the fork; the rest keep to the highway.
     const fork = trackAt(c.s)
-    if (!fork) { c.track = null; c.forkSeen = null }
-    else if (c.forkSeen !== fork && c.s - fork.from >= DIRT.decideAfter) {
-      c.forkSeen = fork
-      if (P.track === fork && gap > 0 && gap < T.copFollowGap) c.track = fork
-    }
+    if (!fork) c.track = null
+    else if (!c.track && P.track === fork && gap > 0 && gap < T.copFollowGap && c.s - fork.from < DIRT.copTurnWithin) c.track = fork
     const copCentre = c.track ? (trackLat(c.track, c.s) as number) : 0
     if (c.air) {
       c.vy -= JUMP.gravity * dt
@@ -464,7 +460,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     const copBefore = c.s
     c.s += c.v * dt * (c.track ? 1 : roadPace(c.s))
     // A car on the dirt road is carried along with it as the highway bends away.
-    if (c.track) c.lat += (trackLat(c.track, c.s) ?? c.track.side * DIRT.startLat) - copCentre
+    if (c.track) c.lat += (trackLat(c.track, c.s) ?? c.track.side * DIRT.endLat) - copCentre
     if (jump && !c.air && !c.wet) {
       if (copBefore < JUMP.lip && c.s >= JUMP.lip) {
         if (c.fords && c.stun <= 0) { c.wet = true; c.y = -JUMP.waterDrop }

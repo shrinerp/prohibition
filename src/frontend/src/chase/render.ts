@@ -419,8 +419,8 @@ export class ChaseRenderer {
         for (let s = t.from, i = 0; s < t.to; s += 4, i++) {
           const s2 = Math.min(s + 4, t.to)
           const c0 = trackLat(t, s) as number, c1 = trackLat(t, s2) as number
-          // Narrow where it joins the road, full width once it is clear of it.
-          const w0 = DIRT.halfWidth * smooth((Math.abs(c0) - DIRT.startLat) / 4), w1 = DIRT.halfWidth * smooth((Math.abs(c1) - DIRT.startLat) / 4)
+          // Narrow at the very start, where it peels off the edge of the paving.
+          const w0 = DIRT.halfWidth * (0.45 + 0.55 * smooth((s - t.from) / 30)), w1 = DIRT.halfWidth * (0.45 + 0.55 * smooth((s2 - t.from) / 30))
           if (w0 + w1 < 0.2) continue
           dirt.quad(at(s, c0 - w0, 0.14), at(s, c0 + w0, 0.14), at(s2, c1 - w1, 0.14), at(s2, c1 + w1, 0.14), i % 2 ? DA : DB)
           for (const rut of [-1.1, 1.1]) {

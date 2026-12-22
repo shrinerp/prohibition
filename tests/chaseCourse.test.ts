@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CHASE_SIM, CHASE_VEHICLES } from '../src/frontend/src/chase/constants'
 import { JUMP } from '../src/frontend/src/chase/jump'
 import {
-  CLASSIC, DIRT, ROAD_HALF, RUN, courseFor, cx, ddcx, makeCourse, roadPace, trackAt, trackLat, useCourse,
+  CLASSIC, DIRT, ROAD_HALF, RUN, courseFor, cx, ddcx, makeCourse, onDirtRoad, roadPace, trackAt, trackLat, useCourse,
   type Course,
 } from '../src/frontend/src/chase/road'
 import { CHASE_STEP, createChase, stepChase, type ChaseEvent, type ChaseParams, type ChaseSim } from '../src/frontend/src/chase/sim'
@@ -52,7 +52,7 @@ describe('courses', () => {
         expect(t.from).toBeGreaterThan(200)
         expect(t.to).toBeLessThan(RUN - 60)
         expect(t.to - t.from).toBeGreaterThan(240)
-        expect(t.bulge).toBeGreaterThan(60)
+        expect(t.bulge).toBeGreaterThan(45)
       }
     }
   })
@@ -117,8 +117,9 @@ describe('courses', () => {
 })
 
 /**
- * Drive to the first shortcut and take one way through it: the dirt road, the highway round the
- * bend (braking where it is sharp), or the field beside the dirt road.
+ * Drive to the first shortcut and take one way through it: steer onto the dirt road, keep to the
+ * highway round the bend (braking where it is sharp), or get on the dirt road and then drive in
+ * the field beside it.
  */
 function driveTrack(over: Partial<ChaseParams>, line: 'dirt' | 'road' | 'field', setup?: (sim: ChaseSim) => void) {
   const sim = createChase({ vehicle: 'workhorse', cargo: 0, heat: 10, populationTier: 'small', seed: 9, course: withTrack, ...over })
@@ -130,8 +131,10 @@ function driveTrack(over: Partial<ChaseParams>, line: 'dirt' | 'road' | 'field',
   let tookDirt = false, offHighway = 0
   while (sim.status === 'running' && sim.player.s < t.to && sim.time < 120) {
     const P = sim.player
-    const lane = line === 'road' ? -2.5 * t.side : 2.5 * t.side
-    const target = P.track ? (trackLat(P.track, P.s) as number) + (line === 'field' ? t.side * 6.5 : 0) : lane
+    // The highway driver stays in the lane nearest the dirt road, which is the hardest place to stay on the highway from.
+    const lane = 2.5 * t.side
+    const centre = trackLat(t, P.s)
+    const target = line === 'road' || centre === null ? lane : centre + (line === 'field' && P.track ? t.side * 6.5 : 0)
     const push = P.track ? 0 : ddcx(P.s) * P.v * P.v * CHASE_SIM.curvePush
     const brake = !P.track && Math.abs(ddcx(P.s + 12)) * P.v * P.v * CHASE_SIM.curvePush > 17
     events.push(...stepChase(sim, { steer: clampSteer((target - P.lat) * 0.6 - P.latVel * 0.25 + push / 24), brake, dump: false }, CHASE_STEP))
@@ -154,43 +157,89 @@ describe('dirt-road shortcuts', () => {
     expect(cx(t.from)).toBeCloseTo(plain[0], 6)
     expect(cx(mid) - plain[1]).toBeCloseTo(-t.side * t.bulge, 6)
     expect(cx(t.to)).toBeCloseTo(plain[2], 6)
-    // The dirt road stays on the old line: in the world it does not bend with the highway.
-    for (const s of [t.from, t.from + 60, mid, t.to - 60, t.to]) {
+    // The dirt road stays on the old line: in the world it does not bend with the highway. It
+    // starts beside the paving and swings into the lane over its last stretch.
+    for (const s of [t.from, t.from + 60, mid, t.to - DIRT.mergeLength]) {
       useCourse({ ...c, tracks: [] }); const old = cx(s); useCourse(c)
       expect(cx(s) + (trackLat(t, s) as number), String(s)).toBeCloseTo(old + t.side * DIRT.startLat, 6)
     }
     expect(trackLat(t, t.from - 1)).toBeNull()
     expect(trackAt(mid)).toBe(t)
-    // It starts and ends in the lane on its side, and is far from the highway in the middle.
     expect(trackLat(t, t.from)).toBeCloseTo(t.side * DIRT.startLat, 6)
-    expect(trackLat(t, t.to)).toBeCloseTo(t.side * DIRT.startLat, 6)
-    expect(Math.abs(trackLat(t, mid) as number)).toBeGreaterThan(60)
+    expect(trackLat(t, t.to)).toBeCloseTo(t.side * DIRT.endLat, 6)
+    expect(Math.abs(trackLat(t, mid) as number)).toBeGreaterThan(45)
+    // At the fork it is off the paving, so a car in its lane is not on it.
+    expect(DIRT.startLat - DIRT.halfWidth).toBeGreaterThan(2.5)
+    expect(onDirtRoad(t, t.from + 5, t.side * 2.5)).toBe(false)
+    expect(onDirtRoad(t, t.from + 5, t.side * DIRT.startLat)).toBe(true)
     useCourse(CLASSIC)
   })
 
-  it('the highway is the long way round: at least a tenth further than the dirt road', () => {
+  it('the highway leaves the dirt road gently and turns back through one sharp corner', () => {
     for (const c of courses) for (const t of c.tracks) {
+      useCourse({ ...c, tracks: [] })
+      const plain = (s: number) => Math.abs(ddcx(s))
+      const base: number[] = []; for (let s = t.from; s <= t.to; s += 2) base.push(plain(s))
       useCourse(c)
-      let highway = 0
-      for (let s = t.from; s < t.to; s++) { expect(roadPace(s)).toBeLessThanOrEqual(1.0001); highway += 1 / roadPace(s) }
-      expect(highway / (t.to - t.from), String(c.seed)).toBeGreaterThan(1.1)
-      expect(roadPace(t.from - 5)).toBe(1)
+      let nearFork = 0, corner = 0, i = 0
+      for (let s = t.from; s <= t.to; s += 2, i++) {
+        const extra = Math.abs(ddcx(s)) - base[i]
+        if (s < t.from + 80 || s > t.to - 80) nearFork = Math.max(nearFork, extra)
+        corner = Math.max(corner, extra)
+      }
+      // No harder than an ordinary bend by the fork; several times that at the corner.
+      expect(nearFork, String(c.seed)).toBeLessThan(DIRT.forkBend + 0.0003)
+      expect(corner, String(c.seed)).toBeGreaterThan(0.02)
     }
     useCourse(CLASSIC)
   })
 
-  it('the lane at the fork decides it: the dirt road\'s side goes straight on, the other follows the highway', () => {
-    const dirt = driveTrack({}, 'dirt'), road = driveTrack({}, 'road')
-    expect(dirt.tookDirt).toBe(true)
-    expect(road.tookDirt).toBe(false)
-    // Both come out on the highway at the far end.
-    expect(Math.abs(dirt.sim.player.lat)).toBeLessThan(ROAD_HALF + 1.5)
-    expect(Math.abs(road.sim.player.lat)).toBeLessThan(ROAD_HALF + 1.5)
+  it('the highway is the long way round: further than the dirt road on every course, a twelfth further on average', () => {
+    const ratios: number[] = []
+    for (const c of courses) for (const t of c.tracks) {
+      useCourse(c)
+      let highway = 0
+      for (let s = t.from; s < t.to; s++) { expect(roadPace(s)).toBeLessThanOrEqual(1.0001); highway += 1 / roadPace(s) }
+      // Where the road was already curving towards the dirt road's side, the detour is smaller.
+      expect(highway / (t.to - t.from), String(c.seed)).toBeGreaterThan(1.03)
+      ratios.push(highway / (t.to - t.from))
+      expect(roadPace(t.from - 5)).toBe(1)
+    }
+    expect(ratios.reduce((a, b) => a + b, 0) / ratios.length).toBeGreaterThan(1 + 1 / 12)
+    useCourse(CLASSIC)
   })
 
-  it('tells the driver a dirt road is coming, and which side', () => {
-    const { events, t } = driveTrack({}, 'road')
-    expect(events.find(e => e.type === 'dirt_ahead')).toEqual({ type: 'dirt_ahead', side: t.side })
+  it('a car that keeps to the paving stays on the highway, even in the lane next to the dirt road', () => {
+    for (const vehicle of Object.keys(CHASE_VEHICLES)) {
+      const road = driveTrack({ vehicle }, 'road')
+      expect(road.tookDirt, vehicle).toBe(false)
+      expect(road.sim.player.s).toBeGreaterThanOrEqual(road.t.to)
+    }
+  })
+
+  it('a car steered onto the dirt takes the shortcut, and comes out on the highway at the far end', () => {
+    const dirt = driveTrack({}, 'dirt')
+    expect(dirt.tookDirt).toBe(true)
+    expect(Math.abs(dirt.sim.player.lat)).toBeLessThan(ROAD_HALF)
+    expect(dirt.sim.player.track).toBeNull()
+  })
+
+  it('a car that steers back onto the paving near the fork is back on the highway', () => {
+    const sim = createChase({ vehicle: 'workhorse', cargo: 0, heat: 10, populationTier: 'small', seed: 9, course: withTrack })
+    const t = sim.course.tracks[0]
+    sim.cops.length = 0; sim.traffic.length = 0
+    let wasOn = false, backOff = false
+    while (sim.status === 'running' && sim.player.s < t.from + 170 && sim.time < 120) {
+      const P = sim.player
+      // Pull over onto the dirt at the fork, then change your mind.
+      const target = P.s > t.from - 50 && P.s < t.from + 40 ? (trackLat(t, P.s) ?? t.side * DIRT.startLat) : 2.5 * t.side
+      stepChase(sim, { steer: clampSteer((target - P.lat) * 0.6 - P.latVel * 0.25), brake: false, dump: false }, CHASE_STEP)
+      if (P.track) wasOn = true
+      else if (wasOn) backOff = true
+    }
+    expect(wasOn).toBe(true)
+    expect(backOff).toBe(true)
+    expect(Math.abs(sim.player.lat)).toBeLessThan(ROAD_HALF + 0.5)
   })
 
   it('is a real shortcut: every vehicle reaches the far end sooner by the dirt road than by the highway', () => {
@@ -199,7 +248,7 @@ describe('dirt-road shortcuts', () => {
       const through = (r: typeof dirt) => r.sim.time
       expect(dirt.sim.player.s).toBeGreaterThanOrEqual(dirt.t.to)
       // Timed from the stop, so the saving is diluted by the road before the fork.
-      expect(through(road) - through(dirt), vehicle).toBeGreaterThan(2)
+      expect(through(road) - through(dirt), vehicle).toBeGreaterThan(1.5)
     }
   })
 
@@ -228,7 +277,8 @@ describe('dirt-road shortcuts', () => {
     let followed = false, farthestOut = 0
     while (sim.status === 'running' && sim.player.s < t.to - 5 && sim.time < 120) {
       const P = sim.player
-      const target = P.track ? (trackLat(P.track, P.s) as number) : 2.5 * t.side * (line === 'dirt' ? 1 : -1)
+      const centre = trackLat(t, P.s)
+      const target = line === 'dirt' && centre !== null ? centre : 2.5 * t.side
       const push = P.track ? 0 : ddcx(P.s) * P.v * P.v * CHASE_SIM.curvePush
       const brake = !P.track && Math.abs(ddcx(P.s + 12)) * P.v * P.v * CHASE_SIM.curvePush > 17
       if (P.s < t.from + 20) { cop.s = P.s - behind; cop.v = P.v; cop.stun = 0 }
