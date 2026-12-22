@@ -9,6 +9,7 @@ import EndGamePage from './pages/EndGamePage'
 import AdminPage   from './pages/AdminPage'
 import HowToPlayPage from './pages/HowToPlayPage'
 import ShamePage from './pages/ShamePage'
+import GetawayPage from './pages/GetawayPage'
 
 // Development-only harness for the getaway chase; absent from production builds.
 const ChaseDemoPage = import.meta.env.DEV ? lazy(() => import('./pages/ChaseDemoPage')) : null
@@ -56,6 +57,7 @@ export default function App() {
           <Route path="/games"       element={<RequireAuth><GamesPage /></RequireAuth>} />
           <Route path="/games/:id"   element={<RequireAuth><GamePage /></RequireAuth>} />
           <Route path="/games/:id/end" element={<RequireAuth><EndGamePage /></RequireAuth>} />
+          <Route path="/getaway"     element={<RequireAuth><GetawayPage /></RequireAuth>} />
           <Route path="/admin"       element={<RequireAuth><AdminPage /></RequireAuth>} />
           <Route path="/how-to-play" element={<HowToPlayPage />} />
           <Route path="/results/:gameId" element={<ShamePage />} />
