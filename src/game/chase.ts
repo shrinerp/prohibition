@@ -19,14 +19,18 @@ export const CHASE = {
   baseSpeed: 27,
   /** Exponent applied to the vehicle's movementMultiplier. */
   speedExponent: 0.6,
-  /** Fraction of top speed lost with a full load. */
-  fullLoadPenalty: 0.16,
-  /** Further fraction of top speed lost per unit carried. */
-  perUnitPenalty: 0.002,
-  /** Police top speed in m/s at zero heat. */
-  policeBaseSpeed: 23,
-  /** Police top speed gained per point of heat. */
-  policeSpeedPerHeat: 0.06,
+  /** Fraction of top speed lost with a full load. A part load loses the same share of it. */
+  fullLoadPenalty: 0.18,
+  /**
+   * Police top speed at zero heat, as a share of the fleeing vehicle's empty top
+   * speed. Police are matched to what they chase, so every vehicle faces the same
+   * pressure and a faster one is not an easier escape.
+   */
+  policeSpeedShare: 0.8,
+  /** Share gained per point of heat. At 100 heat police reach 98% of the vehicle's empty top speed. */
+  policeSharePerHeat: 0.0018,
+  /** Heat added by escaping in a chase. The dice give +5; a chase is won far more often, so it costs more. */
+  escapeHeat: 10,
   /** Longest run the server will believe, in seconds. */
   maxSeconds: 600,
   /** Seconds allowed between starting a chase and its result arriving, on top of the run itself (loading, network). */
@@ -96,16 +100,20 @@ export interface RunChaseResult {
 export function chaseTopSpeed(vehicleId: string, cargo: number): number {
   const vehicle = VEHICLES[vehicleId]
   if (!vehicle) return 0
-  const units = Math.max(0, cargo)
-  const loadFraction = Math.min(1, units / vehicle.cargoSlots)
+  const loadFraction = Math.min(1, Math.max(0, cargo) / vehicle.cargoSlots)
   const empty = CHASE.baseSpeed * Math.pow(vehicle.movementMultiplier, CHASE.speedExponent)
-  return empty * (1 - CHASE.fullLoadPenalty * loadFraction - CHASE.perUnitPenalty * units)
+  return empty * (1 - CHASE.fullLoadPenalty * loadFraction)
 }
 
-/** Police top speed in m/s at a given heat (clamped to 0–100). */
-export function chasePoliceSpeed(heat: number): number {
+/**
+ * Police top speed in m/s when chasing a given vehicle at a given heat (clamped
+ * to 0–100). An unknown vehicle is treated as one with movementMultiplier 1.0.
+ */
+export function chasePoliceSpeed(heat: number, vehicleId: string): number {
   const h = Math.max(0, Math.min(100, heat))
-  return CHASE.policeBaseSpeed + h * CHASE.policeSpeedPerHeat
+  const vehicle = VEHICLES[vehicleId]
+  const empty = CHASE.baseSpeed * Math.pow(vehicle ? vehicle.movementMultiplier : 1, CHASE.speedExponent)
+  return empty * (CHASE.policeSpeedShare + h * CHASE.policeSharePerHeat)
 }
 
 /** How many police cars give chase at a given heat. */
@@ -159,7 +167,7 @@ export function validateChaseResult(result: unknown, ctx: ChaseContext): ChaseRe
  * Resolve a Run that was played as a chase.
  *
  * A plausible result decides the outcome: escaping or being caught carries the
- * same jail term and heat change as the dice version, and every unit dumped or
+ * same jail term as the dice version (an escape adds CHASE.escapeHeat), and every unit dumped or
  * smashed is lost either way. An implausible result is ignored and the run is
  * decided by `fallbackRoll` (2d6, rolled by the caller) with no cargo lost.
  */
@@ -169,10 +177,12 @@ export function resolveRunChase(result: unknown, ctx: ChaseContext, fallbackRoll
     return { ...resolveRun(fallbackRoll), cratesLost: 0, decidedBy: 'dice', rejection }
   }
   const r = result as ChaseResult
-  // Reuse the dice outcomes so the two paths can never drift apart.
+  // Reuse the dice outcomes so jail and the heat for being caught can never drift apart.
+  // Only the heat for an escape differs.
   const outcome = resolveRun(r.escaped ? 12 : 2)
   return {
     ...outcome,
+    heatDelta: r.escaped ? CHASE.escapeHeat : outcome.heatDelta,
     cratesLost: r.cargoDumped + r.cargoSmashed,
     decidedBy: 'chase',
     rejection: null,

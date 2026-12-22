@@ -1,5 +1,5 @@
 import {
-  CHASE_TRAFFIC_GAP, CHASE_VEHICLES, FALLBACK_VEHICLE,
+  CHASE_SIM as T, CHASE_TRAFFIC_GAP, CHASE_VEHICLES, FALLBACK_VEHICLE,
   chasePoliceCount, chasePoliceSpeed, chaseTopSpeed,
   type ChaseResult, type PopulationTier,
 } from './constants'
@@ -93,7 +93,7 @@ export function createChase(params: ChaseParams): ChaseSim {
   const cops: Cop[] = []
   const slots = [0, -2.4, 2.4]
   for (let i = 0; i < chasePoliceCount(heat); i++) {
-    cops.push({ s: -48 - i * 30, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: slots[i] })
+    cops.push({ s: -T.copHeadStart - i * T.copSpacing, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: slots[i] })
   }
 
   const gap = CHASE_TRAFFIC_GAP[params.populationTier] ?? CHASE_TRAFFIC_GAP.medium
@@ -111,7 +111,7 @@ export function createChase(params: ChaseParams): ChaseSim {
     body: { halfLen: spec.halfLen, halfWid: spec.halfWid },
     status: 'running',
     time: 0, overTime: 0, meter: 0, shake: 0,
-    copTop: chasePoliceSpeed(heat),
+    copTop: chasePoliceSpeed(heat, vehicle),
     player: { s: 0, lat: 2.5, v: 14, latVel: 0, steer: 0, cargo, invuln: 0, dumpCd: 0, smashed: 0, dumped: 0 },
     startCargo: cargo,
     copsWrecked: 0,
@@ -145,7 +145,7 @@ function crash(sim: ChaseSim, what: 'pole' | 'tree' | 'head_on' | 'rear_end', ev
   const P = sim.player
   if (P.invuln > 0) return
   P.invuln = 1
-  P.v *= 0.35
+  P.v *= T.crashSpeedKept
   sim.shake = 1
   const crateSmashed = P.cargo > 0
   if (crateSmashed) { P.cargo--; P.smashed++ }
@@ -159,7 +159,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
   P.dumpCd -= dt
 
   if (input.dump && P.cargo > 0 && P.dumpCd <= 0) {
-    P.cargo--; P.dumped++; P.dumpCd = 0.45
+    P.cargo--; P.dumped++; P.dumpCd = T.dumpCooldown
     sim.crates.push({ s: P.s - sim.body.halfLen - 0.6, lat: P.lat, v: P.v * 0.55, rot: 0, hit: false })
     events.push({ type: 'dumped' })
   }
@@ -167,10 +167,10 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
   /* player */
   P.steer += clamp(clamp(input.steer, -1, 1) - P.steer, -dt * 7, dt * 7)
   const offRoad = Math.abs(P.lat) > ROAD_HALF + 0.4
-  const vmax = chaseTopSpeed(sim.vehicle, P.cargo) * (offRoad ? 0.55 : 1) * (input.brake ? 0.45 : 1)
+  const vmax = chaseTopSpeed(sim.vehicle, P.cargo) * (offRoad ? T.offRoadSpeed : 1) * (input.brake ? 0.45 : 1)
   P.v += (vmax - P.v) * (P.v < vmax ? 0.6 : 1.8) * dt
   // Steering pushes sideways; a bend in the road pushes the car to the outside of it.
-  P.latVel += (P.steer * 24 * Math.min(1, P.v / 10) - ddcx(P.s) * P.v * P.v * 1.8 - P.latVel * 3.2) * dt
+  P.latVel += (P.steer * 24 * Math.min(1, P.v / 10) - ddcx(P.s) * P.v * P.v * T.curvePush - P.latVel * 3.2) * dt
   P.lat += P.latVel * dt
   if (Math.abs(P.lat) > LAT_LIMIT) { P.lat = LAT_LIMIT * Math.sign(P.lat); P.latVel = 0 }
   P.s += P.v * dt
@@ -179,7 +179,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     if (Math.abs(o.s - P.s) < 1.3 && Math.abs(o.lat - P.lat) < o.r + sim.body.halfWid && P.invuln <= 0) {
       P.latVel = -Math.sign(P.lat) * 5
       crash(sim, o.kind, events)
-      P.v *= 0.5
+      P.v *= T.obstacleSpeedKept
     }
   }
   if (!sim.warned && P.s > RUN - 220) { sim.warned = true; events.push({ type: 'county_line_ahead' }) }
@@ -220,7 +220,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       if (c.stun <= 0) c.spin = 0
     } else {
       let target = sim.copTop
-      if (gap > 70) target = Math.max(sim.copTop, P.v + 6)   // catch up when left far behind
+      if (gap > T.catchUpGap) target = Math.max(sim.copTop, P.v + T.catchUpBoost)   // catch up when left far behind
       if (gap < 0.5) target = Math.min(target, P.v)          // hold alongside rather than overtake
       c.v += clamp(target - c.v, -16 * dt, 6 * dt)
       let wantLat = gap < 30 ? P.lat + c.slot : c.lat
@@ -228,7 +228,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
         const d = t.s - c.s
         if (!t.wreck && d > 0 && d < 18 && Math.abs(t.lat - c.lat) < 2.1) { wantLat = t.lat > 0 ? -2.5 : 2.5; break }
       }
-      wantLat = clamp(wantLat, -4.4, 4.4)
+      wantLat = clamp(wantLat, -T.copLatLimit, T.copLatLimit)
       c.lat += clamp(wantLat - c.lat, -5.5 * dt, 5.5 * dt)
     }
     c.s += c.v * dt
@@ -243,7 +243,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
         c.v = Math.min(c.v, P.v)
         if (c.bump <= 0) {
           c.bump = 1
-          sim.meter += 0.1
+          sim.meter += T.ramMeter
           P.v += 1.2
           sim.shake = Math.max(sim.shake, 0.4)
           events.push({ type: 'rammed' })
@@ -260,7 +260,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     for (const t of sim.traffic) {
       if (!t.wreck && Math.abs(t.s - c.s) < 3.7 && Math.abs(t.lat - c.lat) < 1.6) {
         t.wreck = true; t.vLat = (t.lat >= c.lat ? 1 : -1) * 6; t.spinV = 5; t.v *= 0.3
-        c.stun = 3; c.slide = -t.vLat * 0.6
+        c.stun = T.copStunSeconds; c.slide = -t.vLat * 0.6
         sim.copsWrecked++
         events.push({ type: 'cop_wrecked', by: 'traffic' })
         break
@@ -270,7 +270,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     for (const d of sim.crates) {
       if (!d.hit && Math.abs(d.s - c.s) < 2.6 && Math.abs(d.lat - c.lat) < 1.5) {
         d.hit = true
-        c.stun = 3; c.slide = (c.lat >= 0 ? -1 : 1) * 3
+        c.stun = T.copStunSeconds; c.slide = (c.lat >= 0 ? -1 : 1) * 3
         sim.copsWrecked++
         events.push({ type: 'cop_wrecked', by: 'crate' })
         break
@@ -288,7 +288,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       }
     }
   }
-  sim.meter = clamp(sim.meter + (near ? (dt / 3.6) * (P.v < 7 ? 2 : 1) : -dt / 3), 0, 1)
+  sim.meter = clamp(sim.meter + (near ? (dt / T.meterFillSeconds) * (P.v < 7 ? 2 : 1) : -dt / T.meterDrainSeconds), 0, 1)
 
   if (sim.meter >= 1) { sim.status = 'caught'; events.push({ type: 'finished', escaped: false }) }
   else if (P.s >= RUN) { sim.status = 'escaped'; events.push({ type: 'finished', escaped: true }) }

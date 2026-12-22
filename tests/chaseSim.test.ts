@@ -39,7 +39,9 @@ describe('frontend chase constants mirror the backend', () => {
       }
     }
     for (const heat of [-5, 0, 34, 35, 69, 70, 100, 140]) {
-      expect(frontend.chasePoliceSpeed(heat)).toBe(backend.chasePoliceSpeed(heat))
+      for (const id of [...Object.keys(VEHICLES), 'zeppelin']) {
+        expect(frontend.chasePoliceSpeed(heat, id)).toBe(backend.chasePoliceSpeed(heat, id))
+      }
       expect(frontend.chasePoliceCount(heat)).toBe(backend.chasePoliceCount(heat))
     }
   })
