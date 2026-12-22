@@ -7,6 +7,8 @@ import MarketDialog   from '../components/MarketDialog'
 import VehicleDialog  from '../components/VehicleDialog'
 import StillDialog    from '../components/StillDialog'
 import PoliceDialog   from '../components/PoliceDialog'
+import GetawayChaseLazy from '../components/GetawayChaseLazy'
+import type { ChaseResult, PopulationTier as ChaseTier } from '../chase/constants'
 import FedStopDialog  from '../components/FedStopDialog'
 import InformantNetworkDialog from '../components/InformantNetworkDialog'
 import FedsDialog from '../components/FedsDialog'
@@ -350,6 +352,16 @@ function NameInput({ currentName, onSave, label = 'Your Name', placeholder = 'En
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
+/** Whether this browser can draw the getaway chase. Checked once, before the chase is ever offered. */
+function webglAvailable(): boolean {
+  try {
+    const canvas = document.createElement('canvas')
+    return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'))
+  } catch {
+    return false
+  }
+}
+
 export default function GamePage() {
   const { id: gameId } = useParams<{ id: string }>()
   const nav = useNavigate()
@@ -374,7 +386,15 @@ export default function GamePage() {
   const [bribeOpen,    setBribeOpen]    = useState(false)
   const [trapOpen,     setTrapOpen]     = useState(false)
   const [viewCityId,   setViewCityId]   = useState<number | null>(null)
-  const [policeEncounter, setPoliceEncounter] = useState<{ bribeCost: number; populationTier: string; heat: number } | null>(null)
+  const [policeEncounter, setPoliceEncounter] = useState<{
+    bribeCost: number; populationTier: string; heat: number
+    // Present when the server will accept a getaway chase for this stop (mirrors policeEncounterPayload in routes/games.ts)
+    chase?: { seed: number; vehicleType: string; cargoUnits: number; started: boolean }
+  } | null>(null)
+  // The getaway chase in progress, if the player chose to drive
+  const [chaseRun, setChaseRun] = useState<{ seed: number; vehicleType: string; cargoUnits: number; heat: number; populationTier: string } | null>(null)
+  const [chaseStarting, setChaseStarting] = useState(false)
+  const [chaseUnavailable, setChaseUnavailable] = useState(() => !webglAvailable())
   const [fedEncounter, setFedEncounter] = useState<{ fineCost: number; jailSeasons: number; cargoUnits: number } | null>(null)
   const [informantNetworkOpen, setInformantNetworkOpen] = useState(false)
   const [fedsOpen, setFedsOpen] = useState(false)
@@ -1009,6 +1029,42 @@ export default function GamePage() {
     setFedsOpen(false)
   }
 
+  // Tell the server the chase has begun, then show it. The server only accepts a
+  // result for a chase it saw start, and only lets a chase start once per stop.
+  async function startChase() {
+    const enc = policeEncounter
+    if (!enc?.chase || enc.chase.started || chaseStarting) return
+    setChaseStarting(true)
+    try {
+      setTurnError(null)
+      const res = await fetch(`/api/games/${gameId}/turn`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify([{ type: 'chase_start' }])
+      })
+      const data = res.ok ? await res.json() : null
+      if (data?.policeEncounter) setPoliceEncounter(data.policeEncounter)
+      if (data?.chaseStarted && data.policeEncounter?.chase) {
+        const ch = data.policeEncounter.chase
+        setChaseRun({ seed: ch.seed, vehicleType: ch.vehicleType, cargoUnits: ch.cargoUnits, heat: enc.heat, populationTier: enc.populationTier })
+        capture('chase_started', { heat: enc.heat, vehicle_type: ch.vehicleType, cargo: ch.cargoUnits })
+      } else if (!data) {
+        setTurnError('Could not start the chase. Try again, or roll the dice.')
+      }
+    } catch {
+      setTurnError('Could not start the chase. Try again, or roll the dice.')
+    } finally {
+      setChaseStarting(false)
+    }
+  }
+
+  function finishChase(result: ChaseResult) {
+    capture('chase_finished', { escaped: result.escaped, seconds: result.seconds, kept: result.cargoKept, dumped: result.cargoDumped, smashed: result.cargoSmashed })
+    setChaseRun(null)
+    setPoliceEncounter(null)
+    submitTurn([{ type: 'police_resolve', choice: 'run', chase: result }], { transition: true })
+  }
+
   async function submitTurn(actions: unknown[], { refresh = true, transition = false } = {}) {
     const TERMINAL = new Set(['move', 'stay', 'skip', 'police_resolve', 'fed_stop_respond'])
     const hasTerminal = (actions as Array<{ type?: string }>).some(a => a?.type && TERMINAL.has(a.type))
@@ -1048,6 +1104,10 @@ export default function GamePage() {
       }
       if (data.policeEncounter) {
         setPoliceEncounter(data.policeEncounter)
+      }
+      if (data.chaseOutcome?.decidedBy === 'dice') {
+        // The server would not accept the chase result, so the dice decided instead.
+        setTurnError(`The chase result was not accepted, so the dice decided: ${data.chaseOutcome.escaped ? 'you got away' : 'you were caught'}.`)
       }
       if (data.accusationResult) {
         setAccusationResult(data.accusationResult)
@@ -1960,7 +2020,7 @@ export default function GamePage() {
         )}
 
         {/* Police dialog */}
-        {policeEncounter && (
+        {policeEncounter && !chaseRun && (
           <PoliceDialog
             heat={policeEncounter.heat}
             bribeCost={policeEncounter.bribeCost}
@@ -1970,6 +2030,23 @@ export default function GamePage() {
             onSubmit={() => { submitTurn([{ type: 'police_resolve', choice: 'submit' }], { transition: true }); setPoliceEncounter(null) }}
             onBribe={() => { submitTurn([{ type: 'police_resolve', choice: 'bribe' }], { transition: true }); setPoliceEncounter(null) }}
             onRun={() => { submitTurn([{ type: 'police_resolve', choice: 'run' }], { transition: true }); setPoliceEncounter(null) }}
+            canDrive={!!policeEncounter.chase && !policeEncounter.chase.started && !chaseUnavailable}
+            chaseAbandoned={!!policeEncounter.chase?.started}
+            driveBusy={chaseStarting}
+            onDrive={startChase}
+          />
+        )}
+
+        {/* Getaway chase: full-screen, replaces the police dialog while it runs */}
+        {chaseRun && (
+          <GetawayChaseLazy
+            vehicle={chaseRun.vehicleType}
+            cargo={chaseRun.cargoUnits}
+            heat={chaseRun.heat}
+            populationTier={chaseRun.populationTier as ChaseTier}
+            seed={chaseRun.seed}
+            onFinish={finishChase}
+            onUnavailable={() => { setChaseRun(null); setChaseUnavailable(true) }}
           />
         )}
 

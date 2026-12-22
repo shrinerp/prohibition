@@ -91,7 +91,11 @@ async function postTurn(db: unknown, actions: unknown[]) {
 }
 
 const SEED = 777
-const first = { vehicleId: 10, bribeCost: 130, populationTier: 'medium', heat: 40, encounterType: 'local', chaseSeed: SEED }
+/** A chase that was started `secondsAgo` seconds before the request. */
+const started = (secondsAgo: number) => ({ ...unstarted, chaseStartedAt: Date.now() - secondsAgo * 1000 })
+const unstarted = { vehicleId: 10, bribeCost: 130, populationTier: 'medium', heat: 40, encounterType: 'local', chaseSeed: SEED }
+// Started 58 s ago: right for the 55 s runs used below, plus a little loading time.
+const first = started(58)
 const second = { vehicleId: 10, bribeCost: 130, populationTier: 'large', heat: 40, encounterType: 'local', chaseSeed: 888 }
 const cargo = () => [{ alcohol_type: 'whiskey', quantity: 6 }, { alcohol_type: 'beer', quantity: 4 }]
 const run = (chase?: unknown) => [{ type: 'police_resolve', choice: 'run', ...(chase === undefined ? {} : { chase }) }]
@@ -117,7 +121,7 @@ describe('police_resolve run with a chase result', () => {
 
   it('a plausible capture jails the player and still removes the lost crates', async () => {
     const { db, writes } = makeDb({ pending: [first, second], cargo: cargo() })
-    const chase = { seed: SEED, escaped: false, cargoKept: 8, cargoDumped: 2, cargoSmashed: 0, seconds: 12 }
+    const chase = { seed: SEED, escaped: false, cargoKept: 8, cargoDumped: 2, cargoSmashed: 0, seconds: 50 }
     const { body } = await postTurn(db, run(chase))
 
     expect(body.chaseOutcome).toEqual({ escaped: false, decidedBy: 'chase', cratesLost: 2, jailSeasons: 2 })
@@ -131,7 +135,7 @@ describe('police_resolve run with a chase result', () => {
   it('a chase result with the wrong seed is ignored and the dice decide, with no cargo lost', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.99)   // 2d6 = 12, an escape
     const { db, writes } = makeDb({ pending: [first, second], cargo: cargo() })
-    const chase = { seed: 1, escaped: false, cargoKept: 0, cargoDumped: 10, cargoSmashed: 0, seconds: 30 }
+    const chase = { seed: 1, escaped: false, cargoKept: 0, cargoDumped: 10, cargoSmashed: 0, seconds: 55 }
     const { body } = await postTurn(db, run(chase))
 
     expect(body.chaseOutcome).toEqual({ escaped: true, decidedBy: 'dice', cratesLost: 0, jailSeasons: 0 })
@@ -189,17 +193,17 @@ describe('police encounter payload', () => {
 
     expect(body.policeEncounter).toEqual({
       vehicleId: 10, bribeCost: 130, populationTier: 'large', heat: 40,
-      chase: { seed: 888, vehicleType: 'workhorse', cargoUnits: 5 },
+      chase: { seed: 888, vehicleType: 'workhorse', cargoUnits: 5, started: false },
     })
   })
 
   it('a pending encounter is surfaced with chase details when the request does not resolve it', async () => {
-    const { db, writes } = makeDb({ pending: [first], cargo: cargo() })
+    const { db, writes } = makeDb({ pending: [unstarted], cargo: cargo() })
     const { body } = await postTurn(db, [{ type: 'stay' }])
 
     expect(body.policeEncounter).toEqual({
       vehicleId: 10, bribeCost: 130, populationTier: 'medium', heat: 40,
-      chase: { seed: SEED, vehicleType: 'workhorse', cargoUnits: 10 },
+      chase: { seed: SEED, vehicleType: 'workhorse', cargoUnits: 10, started: false },
     })
     expect(inventoryWrites(writes)).toHaveLength(0)
   })
@@ -211,5 +215,85 @@ describe('police encounter payload', () => {
 
     expect(body.policeEncounter.chase).toBeUndefined()
     expect(body.policeEncounter.bribeCost).toBe(130)
+  })
+})
+
+describe('chase_start', () => {
+  const pendingWrite = (writes: Write[]) => writes.find(w => /UPDATE game_players SET pending_police_encounter = \?/.test(w.sql))
+
+  it('records when the chase began and tells the client it may start', async () => {
+    const { db, writes } = makeDb({ pending: [unstarted, second], cargo: cargo() })
+    const before = Date.now()
+    const { status, body } = await postTurn(db, [{ type: 'chase_start' }])
+
+    expect(status).toBe(200)
+    expect(body.chaseStarted).toBe(true)
+    expect(body.policeEncounter.chase).toEqual({ seed: SEED, vehicleType: 'workhorse', cargoUnits: 10, started: true })
+    const stored = JSON.parse(pendingWrite(writes)!.binds[0] as string)
+    expect(stored).toHaveLength(2)
+    expect(stored[0].chaseStartedAt).toBeGreaterThanOrEqual(before)
+    expect(stored[1].chaseStartedAt).toBeUndefined()
+  })
+
+  it('does not start a second time, so a reload cannot buy another attempt', async () => {
+    const { db, writes } = makeDb({ pending: [started(20), second], cargo: cargo() })
+    const { body } = await postTurn(db, [{ type: 'chase_start' }])
+
+    expect(body.chaseStarted).toBe(false)
+    expect(body.policeEncounter.chase.started).toBe(true)
+    expect(pendingWrite(writes)).toBeUndefined()
+  })
+
+  it('does nothing for an encounter that has no seed', async () => {
+    const legacy = { vehicleId: 10, bribeCost: 130, populationTier: 'medium', heat: 40, encounterType: 'local' }
+    const { db, writes } = makeDb({ pending: [legacy], cargo: cargo() })
+    const { body } = await postTurn(db, [{ type: 'chase_start' }])
+
+    expect(body.chaseStarted).toBe(false)
+    expect(body.policeEncounter.chase).toBeUndefined()
+    expect(pendingWrite(writes)).toBeUndefined()
+  })
+
+  it('leaves the encounter pending: no cargo, heat or jail changes', async () => {
+    const { db, writes } = makeDb({ pending: [unstarted], cargo: cargo() })
+    await postTurn(db, [{ type: 'chase_start' }])
+
+    expect(inventoryWrites(writes)).toHaveLength(0)
+    expect(writes.some(w => /SET heat = \?/.test(w.sql))).toBe(false)
+  })
+})
+
+describe('chase timing', () => {
+  const escape = { seed: SEED, escaped: true, cargoKept: 10, cargoDumped: 0, cargoSmashed: 0, seconds: 55 }
+
+  it('a result for a chase that was never started is ignored', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const { db } = makeDb({ pending: [unstarted, second], cargo: cargo() })
+    const { body } = await postTurn(db, run(escape))
+
+    expect(body.chaseOutcome).toMatchObject({ escaped: false, decidedBy: 'dice' })
+  })
+
+  it('a result that claims more driving time than has passed is ignored', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const { db } = makeDb({ pending: [started(10), second], cargo: cargo() })
+    const { body } = await postTurn(db, run(escape))
+
+    expect(body.chaseOutcome).toMatchObject({ escaped: false, decidedBy: 'dice' })
+  })
+
+  it('a result that arrives long after the run should have ended is ignored', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const { db } = makeDb({ pending: [started(55 + 46), second], cargo: cargo() })
+    const { body } = await postTurn(db, run(escape))
+
+    expect(body.chaseOutcome).toMatchObject({ escaped: false, decidedBy: 'dice' })
+  })
+
+  it('a result that arrives within the grace period counts', async () => {
+    const { db } = makeDb({ pending: [started(55 + 30), second], cargo: cargo() })
+    const { body } = await postTurn(db, run(escape))
+
+    expect(body.chaseOutcome).toMatchObject({ escaped: true, decidedBy: 'chase' })
   })
 })

@@ -33,6 +33,8 @@ export const CHASE = {
   policeBaseSpeed: 23,
   policeSpeedPerHeat: 0.06,
   maxSeconds: 600,
+  startGraceSeconds: 45,
+  clockSkewSeconds: 3,
 } as const
 
 export const CHASE_TRAFFIC_GAP: Record<PopulationTier, number> = {
