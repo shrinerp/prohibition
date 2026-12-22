@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
 import { POLE_LAT, ROAD_HALF, RUN, SCENERY, cx, dcx, dhy, ground, hy, rng, smooth } from './road'
 import type { ChaseSim, DroppedCrate } from './sim'
+import type { QualityLevel } from './quality'
 
 /**
  * Draws a ChaseSim with Three.js. Everything visual lives here; nothing in
@@ -85,17 +86,25 @@ export class ChaseRenderer {
   private crates = new Map<DroppedCrate, THREE.Mesh>()
   private camLat = 2.5
   private reducedMotion: boolean
+  private pixelRatioCap = 2
+  /** Vertical field of view at rest; wider on a tall, narrow screen so the whole road stays in view. */
+  private baseFov = 60
+  private treeMeshes: THREE.InstancedMesh[] = []
+  private treeTotal = 0
+  /** Trees close enough to the road to be hit. These are always drawn. */
+  private treeMinimum = 0
 
   /** Throws if WebGL is not available. */
-  constructor(private host: HTMLElement, sim: ChaseSim, opts: { reducedMotion?: boolean } = {}) {
+  constructor(private host: HTMLElement, sim: ChaseSim, opts: { reducedMotion?: boolean; quality?: QualityLevel } = {}) {
     this.reducedMotion = !!opts.reducedMotion
+    if (opts.quality) this.pixelRatioCap = opts.quality.pixelRatioCap
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.canvas = this.renderer.domElement
     this.canvas.style.display = 'block'
     this.canvas.style.width = '100%'
     this.canvas.style.height = '100%'
     host.appendChild(this.canvas)
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.pixelRatioCap))
     this.renderer.setClearColor(HORIZON)
     this.scene.fog = new THREE.Fog(HORIZON, 110, 640)
 
@@ -121,6 +130,7 @@ export class ChaseRenderer {
       this.traffic.push(car.group)
       this.scene.add(car.group)
     }
+    if (opts.quality) this.setQuality(opts.quality)
     this.resize()
   }
 
@@ -129,7 +139,29 @@ export class ChaseRenderer {
     const h = this.host.clientHeight || window.innerHeight
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
+    this.baseFov = ChaseRenderer.fovForAspect(w / h)
     this.camera.updateProjectionMatrix()
+  }
+
+  /**
+   * Vertical field of view for a screen shape. Landscape screens use 60°. A
+   * portrait phone would crop the road to a sliver at that angle, so narrower
+   * screens widen it to keep about the same view from side to side.
+   */
+  static fovForAspect(aspect: number): number {
+    const LANDSCAPE_FOV = 60, MIN_HORIZONTAL_FOV = 64, MAX_FOV = 88
+    const rad = Math.PI / 180
+    const needed = 2 * Math.atan(Math.tan((MIN_HORIZONTAL_FOV * rad) / 2) / Math.max(aspect, 0.2)) / rad
+    return Math.min(MAX_FOV, Math.max(LANDSCAPE_FOV, needed))
+  }
+
+  /** Change how much is drawn. Never changes the simulation. */
+  setQuality(q: QualityLevel): void {
+    this.pixelRatioCap = q.pixelRatioCap
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap))
+    const count = Math.max(this.treeMinimum, Math.round(this.treeTotal * q.treeFraction))
+    for (const m of this.treeMeshes) m.count = count
+    this.resize()
   }
 
   /** `clock` is seconds since the chase mounted; it only drives blinking lights. */
@@ -177,7 +209,7 @@ export class ChaseRenderer {
       Math.max(hy(back), hy(P.s)) + 5.3 + (Math.random() - 0.5) * k * 0.5,
       -back,
     )
-    const fov = 60 + (P.v / 35) * 10
+    const fov = this.baseFov + (P.v / 35) * 10
     if (Math.abs(fov - this.camera.fov) > 0.05) { this.camera.fov = fov; this.camera.updateProjectionMatrix() }
     this.camera.lookAt(cx(ahead) + this.camLat * 0.4, hy(ahead) + 1.0, -ahead)
 
@@ -292,7 +324,13 @@ export class ChaseRenderer {
     const cones = new THREE.InstancedMesh(coneG, new THREE.MeshLambertMaterial({ color: 0xffffff }), n)
     const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: 0x4a3526 }), n)
     const dummy = new THREE.Object3D(), tint = new THREE.Color()
-    SCENERY.trees.forEach((t, i) => {
+    // Nearest to the road first, so lowering the drawn count drops far-off trees
+    // and never one the car could hit.
+    const ordered = [...SCENERY.trees].sort((a, b) => Math.abs(a.lat) - Math.abs(b.lat))
+    this.treeMeshes = [cones, trunks]
+    this.treeTotal = n
+    this.treeMinimum = ordered.filter(t => Math.abs(t.lat) < 14).length
+    ordered.forEach((t, i) => {
       dummy.position.set(cx(t.s) + t.lat, ground(t.s, t.lat) - 0.3, -t.s)
       dummy.rotation.set(0, t.rot, 0)
       dummy.scale.set(t.scale, t.scale * t.tall, t.scale)

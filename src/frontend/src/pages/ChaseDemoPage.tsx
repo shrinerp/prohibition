@@ -12,7 +12,8 @@ import type { ChaseResult, PopulationTier } from '../chase/constants'
  *
  * It opens on the police stop dialog, as the game does. Add `&abandoned=1` to
  * see the dialog after a chase was started and left, or `&nodrive=1` to see it
- * where the chase cannot be offered.
+ * where the chase cannot be offered. `&touch=1` shows the on-screen steering
+ * pads on a desktop browser.
  */
 const TIERS: PopulationTier[] = ['small', 'medium', 'large', 'major']
 
@@ -85,6 +86,7 @@ export default function ChaseDemoPage() {
       heat={heat}
       populationTier={populationTier}
       seed={seed}
+      touchControls={params.get('touch') ? true : undefined}
       onFinish={setResult}
       onUnavailable={() => setUnavailable(true)}
     />

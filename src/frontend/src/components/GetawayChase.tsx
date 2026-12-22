@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { type ChaseResult, type PopulationTier } from '../chase/constants'
 import { RUN, clamp } from '../chase/road'
 import { CHASE_STEP, chaseResult, createChase, stepChase, type ChaseEvent } from '../chase/sim'
 import { ChaseRenderer } from '../chase/render'
+import { QUALITY_LEVELS, QualityGovernor } from '../chase/quality'
 
 /**
  * The playable "Make a Run For It": a short low-poly drive to the county line.
@@ -25,6 +26,11 @@ export interface GetawayChaseProps {
   onFinish: (result: ChaseResult) => void
   /** Called instead of starting if WebGL is not available. The caller should fall back to the dice. */
   onUnavailable?: () => void
+  /**
+   * Show the on-screen steering pads. Leave unset to show them on touch devices
+   * (and as soon as the screen is touched).
+   */
+  touchControls?: boolean
 }
 
 const MPH = 2.237
@@ -47,9 +53,24 @@ function eventText(e: ChaseEvent): string | null {
 
 export default function GetawayChase(props: GetawayChaseProps) {
   const { vehicle, cargo, heat, populationTier, seed } = props
+  const coarsePointer = () => typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+  const [touchSeen, setTouchSeen] = useState(coarsePointer)
+  const showPads = props.touchControls ?? touchSeen
+  // Enough room for the larger gauge card: not a phone in either orientation.
+  const ROOMY = '(min-width: 640px) and (min-height: 500px)'
+  const [roomy, setRoomy] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia(ROOMY).matches)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia(ROOMY)
+    const update = () => setRoomy(mq.matches)
+    update()
+    mq.addEventListener('change', update)
+    return () => mq.removeEventListener('change', update)
+  }, [])
   const callbacks = useRef({ onFinish: props.onFinish, onUnavailable: props.onUnavailable })
   callbacks.current = { onFinish: props.onFinish, onUnavailable: props.onUnavailable }
 
+  const rootRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const alarmRef = useRef<HTMLDivElement>(null)
   const mphRef = useRef<HTMLElement>(null)
@@ -69,9 +90,11 @@ export default function GetawayChase(props: GetawayChaseProps) {
     const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const sim = createChase({ vehicle, cargo, heat, populationTier, seed })
 
+    // Phones start one step down; the governor lowers it further if frames run slow.
+    const governor = new QualityGovernor(coarsePointer() ? 1 : 0)
     let renderer: ChaseRenderer
     try {
-      renderer = new ChaseRenderer(stage, sim, { reducedMotion })
+      renderer = new ChaseRenderer(stage, sim, { reducedMotion, quality: governor.settings })
     } catch {
       callbacks.current.onUnavailable?.()
       return
@@ -123,12 +146,14 @@ export default function GetawayChase(props: GetawayChaseProps) {
     }
 
     const frame = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000)
+      const rawDt = (now - last) / 1000
+      const dt = Math.min(0.1, rawDt)
       last = now
+      if (governor.frame(rawDt) !== null) renderer.setQuality(QUALITY_LEVELS[governor.level])
       clock += dt
       acc += dt
       while (acc >= CHASE_STEP) {
-        const steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0)
+        const steer = clamp((keys.right ? 1 : 0) - (keys.left ? 1 : 0) + touchSteer, -1, 1)
         const events = stepChase(sim, { steer, brake: keys.brake, dump: dumpQueued }, CHASE_STEP)
         dumpQueued = false
         for (const e of events) {
@@ -158,41 +183,71 @@ export default function GetawayChase(props: GetawayChaseProps) {
     }
     const onKeyDown = (e: KeyboardEvent) => { if (setKey(e, true)) e.preventDefault() }
     const onKeyUp = (e: KeyboardEvent) => { setKey(e, false) }
-    const release = () => { keys.left = keys.right = keys.brake = false }
-    const onResize = () => renderer.resize()
+    // Touch steering. Every finger on the screen is tracked on its own, so a second
+    // thumb or a lifted one never leaves the car steering the wrong way. The most
+    // recent touch wins.
+    const touches = new Map<number, -1 | 1>()
+    let touchSteer = 0
+    const applyTouches = () => { let latest = 0; touches.forEach(side => { latest = side }); touchSteer = latest }
+    const setTouch = (id: number, side: -1 | 1) => { touches.delete(id); touches.set(id, side); applyTouches() }
+    const endTouch = (id: number) => { if (touches.delete(id)) applyTouches() }
 
-    // Touch anywhere on the road: left half steers left, right half steers right.
+    const release = () => { keys.left = keys.right = keys.brake = false; touches.clear(); touchSteer = 0 }
+    const onResize = () => renderer.resize()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : null
+    observer?.observe(stage)
+
+    // Anywhere on the road: the left half steers left, the right half steers right.
+    // Sliding a thumb across the middle changes direction without lifting it.
+    const sideOf = (e: PointerEvent): -1 | 1 => (e.clientX < stage.getBoundingClientRect().left + stage.clientWidth / 2 ? -1 : 1)
     const onStageDown = (e: PointerEvent) => {
       if (e.pointerType === 'mouse') return
-      const leftSide = e.clientX < stage.clientWidth / 2
-      keys.left = leftSide
-      keys.right = !leftSide
+      setTouchSeen(true)
+      setTouch(e.pointerId, sideOf(e))
     }
-    const onStageUp = (e: PointerEvent) => { if (e.pointerType !== 'mouse') { keys.left = keys.right = false } }
+    const onStageMove = (e: PointerEvent) => { if (touches.has(e.pointerId) && !padPointers.has(e.pointerId)) setTouch(e.pointerId, sideOf(e)) }
+    const onPointerEnd = (e: PointerEvent) => { padPointers.delete(e.pointerId); endTouch(e.pointerId) }
 
+    // The steering pads hold a direction for as long as they are pressed.
+    const padPointers = new Set<number>()
     const cleanups: Array<() => void> = []
-    const hold = (el: HTMLElement | null, key: 'left' | 'right') => {
+    const hold = (el: HTMLElement | null, side: -1 | 1) => {
       if (!el) return
-      const down = (e: Event) => { e.preventDefault(); e.stopPropagation(); keys[key] = true }
-      const up = () => { keys[key] = false }
+      const down = (e: PointerEvent) => {
+        e.preventDefault(); e.stopPropagation()
+        padPointers.add(e.pointerId)
+        setTouch(e.pointerId, side)
+      }
       el.addEventListener('pointerdown', down)
-      const ups = ['pointerup', 'pointerleave', 'pointercancel']
-      ups.forEach(n => el.addEventListener(n, up))
-      cleanups.push(() => { el.removeEventListener('pointerdown', down); ups.forEach(n => el.removeEventListener(n, up)) })
+      cleanups.push(() => el.removeEventListener('pointerdown', down))
     }
-    hold(leftRef.current, 'left')
-    hold(rightRef.current, 'right')
+    hold(leftRef.current, -1)
+    hold(rightRef.current, 1)
     const dumpEl = dumpRef.current
     const onDump = (e: Event) => { e.preventDefault(); e.stopPropagation(); dumpQueued = true }
     dumpEl?.addEventListener('pointerdown', onDump)
+
+    // Keep the page still while playing: no scroll or rubber-banding, no pinch
+    // or double-tap zoom, no long-press menu.
+    const root = rootRef.current
+    const block = (e: Event) => { if (e.cancelable) e.preventDefault() }
+    root?.addEventListener('touchmove', block, { passive: false })
+    root?.addEventListener('contextmenu', block)
+    document.addEventListener('gesturestart', block)
+    const previousOverflow = document.body.style.overflow
+    const previousOverscroll = document.body.style.overscrollBehavior
+    document.body.style.overflow = 'hidden'
+    document.body.style.overscrollBehavior = 'none'
 
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', release)
     window.addEventListener('resize', onResize)
+    window.addEventListener('orientationchange', onResize)
     stage.addEventListener('pointerdown', onStageDown)
-    stage.addEventListener('pointerup', onStageUp)
-    stage.addEventListener('pointercancel', onStageUp)
+    stage.addEventListener('pointermove', onStageMove)
+    window.addEventListener('pointerup', onPointerEnd)
+    window.addEventListener('pointercancel', onPointerEnd)
 
     toast('Go')
     raf = requestAnimationFrame(frame)
@@ -200,14 +255,22 @@ export default function GetawayChase(props: GetawayChaseProps) {
     return () => {
       cancelAnimationFrame(raf)
       window.clearTimeout(toastTimer)
+      observer?.disconnect()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', release)
       window.removeEventListener('resize', onResize)
+      window.removeEventListener('orientationchange', onResize)
       stage.removeEventListener('pointerdown', onStageDown)
-      stage.removeEventListener('pointerup', onStageUp)
-      stage.removeEventListener('pointercancel', onStageUp)
+      stage.removeEventListener('pointermove', onStageMove)
+      window.removeEventListener('pointerup', onPointerEnd)
+      window.removeEventListener('pointercancel', onPointerEnd)
       dumpEl?.removeEventListener('pointerdown', onDump)
+      root?.removeEventListener('touchmove', block)
+      root?.removeEventListener('contextmenu', block)
+      document.removeEventListener('gesturestart', block)
+      document.body.style.overflow = previousOverflow
+      document.body.style.overscrollBehavior = previousOverscroll
       cleanups.forEach(fn => fn())
       renderer.dispose()
     }
@@ -217,8 +280,15 @@ export default function GetawayChase(props: GetawayChaseProps) {
   const panel = 'bg-stone-900/80 border border-amber-700/40'
   const label = 'text-[11px] uppercase tracking-widest text-stone-400'
 
+  // Keep the HUD clear of notches and the home indicator.
+  const inset = (side: 'top' | 'bottom' | 'left' | 'right', rem: number) => `max(${rem}rem, env(safe-area-inset-${side}))`
+
   return (
-    <div className="fixed inset-0 z-[60] bg-[#3a2433] text-amber-100 select-none touch-none overflow-hidden">
+    <div
+      ref={rootRef}
+      className="fixed inset-0 z-[60] bg-[#3a2433] text-amber-100 select-none touch-none overflow-hidden"
+      style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', overscrollBehavior: 'none' }}
+    >
       <div ref={stageRef} className="absolute inset-0" />
       <div
         ref={alarmRef}
@@ -227,38 +297,45 @@ export default function GetawayChase(props: GetawayChaseProps) {
       />
 
       <div className="absolute inset-0 pointer-events-none">
-        {/* progress to the county line */}
-        <div className={`absolute top-3 left-1/2 -translate-x-1/2 w-[min(600px,calc(100%-2rem))] px-3.5 pt-2 pb-2.5 ${panel}`}>
-          <div className={`flex justify-between ${label}`}>
-            <span>Police stop</span>
-            <span ref={toGoRef}>0.7 mi to go</span>
-            <span>County line</span>
+        {/* top: progress to the county line, with the gauges tucked under it */}
+        <div
+          className="absolute flex flex-col items-start gap-2"
+          style={{ top: inset('top', 0.75), left: inset('left', 1), right: inset('right', 1) }}
+        >
+          <div className={`self-center w-full max-w-[600px] px-3.5 pt-2 pb-2.5 ${panel}`}>
+            <div className={`flex justify-between ${label}`}>
+              <span>Police stop</span>
+              <span ref={toGoRef}>0.7 mi to go</span>
+              <span>County line</span>
+            </div>
+            <div className="relative h-1 bg-amber-100/20 mx-1.5 mt-2 mb-1">
+              {Array.from({ length: copCount }, (_, i) => (
+                <span
+                  key={i}
+                  ref={el => { copDotRefs.current[i] = el }}
+                  className="absolute top-1/2 w-2.5 h-2.5 -mt-[5px] -ml-[5px] rounded-full bg-red-600"
+                />
+              ))}
+              <span ref={meDotRef} className="absolute top-1/2 w-3 h-3 -mt-1.5 -ml-1.5 rotate-45 bg-amber-400" />
+            </div>
           </div>
-          <div className="relative h-1 bg-amber-100/20 mx-1.5 mt-2 mb-1">
-            {Array.from({ length: copCount }, (_, i) => (
-              <span
-                key={i}
-                ref={el => { copDotRefs.current[i] = el }}
-                className="absolute top-1/2 w-2.5 h-2.5 -mt-[5px] -ml-[5px] rounded-full bg-red-600"
-              />
-            ))}
-            <span ref={meDotRef} className="absolute top-1/2 w-3 h-3 -mt-1.5 -ml-1.5 rotate-45 bg-amber-400" />
-          </div>
-        </div>
 
-        {/* gauges */}
-        <div className={`absolute left-4 top-20 flex flex-col gap-2 px-3.5 pt-2.5 pb-2 min-w-[150px] ${panel}`}>
-          <div className="flex justify-between items-baseline gap-4 tabular-nums">
-            <span className={label}>Speed</span>
-            <b ref={mphRef} className="text-2xl leading-none font-bold text-amber-100">0</b>
-          </div>
-          <div className="flex justify-between items-baseline gap-4 tabular-nums">
-            <span className={label}>Crates</span>
-            <b ref={cratesRef} className="text-2xl leading-none font-bold text-amber-100">{cargo}</b>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className={label}>On your bumper</span>
-            <div className="h-2 bg-amber-100/20"><div ref={meterRef} className="h-full bg-red-600" style={{ width: 0 }} /></div>
+          {/* gauges: a slim strip on phones (either way up), a small card where there is room */}
+          <div className={roomy
+            ? `flex flex-col gap-2 px-3.5 pt-2.5 pb-2 min-w-[150px] ${panel}`
+            : `flex items-center gap-4 px-3 py-1.5 ${panel}`}>
+            <div className={`flex items-baseline tabular-nums ${roomy ? 'justify-between gap-4' : 'gap-2'}`}>
+              <span className={label}>Speed</span>
+              <b ref={mphRef} className={`leading-none font-bold text-amber-100 min-w-[2ch] text-right ${roomy ? 'text-2xl' : 'text-lg'}`}>0</b>
+            </div>
+            <div className={`flex items-baseline tabular-nums ${roomy ? 'justify-between gap-4' : 'gap-2'}`}>
+              <span className={label}>Crates</span>
+              <b ref={cratesRef} className={`leading-none font-bold text-amber-100 min-w-[2ch] text-right ${roomy ? 'text-2xl' : 'text-lg'}`}>{cargo}</b>
+            </div>
+            <div className={roomy ? 'flex flex-col gap-1' : 'flex items-center gap-2'}>
+              <span className={label}>{roomy ? 'On your bumper' : 'Bumper'}</span>
+              <div className={`h-2 bg-amber-100/20 ${roomy ? '' : 'w-16'}`}><div ref={meterRef} className="h-full bg-red-600" style={{ width: 0 }} /></div>
+            </div>
           </div>
         </div>
 
@@ -269,20 +346,27 @@ export default function GetawayChase(props: GetawayChaseProps) {
           style={{ opacity: 0, textShadow: '0 2px 0 rgba(0,0,0,0.55)' }}
         />
 
-        {/* controls */}
-        <div className="absolute left-4 right-4 bottom-4 flex gap-2.5 justify-between items-end">
-          <button ref={leftRef} type="button" aria-label="Steer left"
-            className={`pointer-events-auto hidden pointer-coarse:block touch-none text-2xl px-5 py-3 min-w-[76px] ${panel}`}>
+        {/* controls: thumb-sized on touch screens. Steer-left sits under the left thumb; dump and
+            steer-right share the right thumb, which keeps the middle of the screen clear for the car. */}
+        <div
+          className="absolute flex gap-2.5 justify-between items-end"
+          style={{ left: inset('left', 1), right: inset('right', 1), bottom: inset('bottom', 1) }}
+        >
+          {/* The pads stay mounted so their listeners survive; they are only hidden on non-touch screens. */}
+          <button ref={leftRef} type="button" aria-label="Steer left" hidden={!showPads}
+            className={`pointer-events-auto touch-none text-2xl min-w-[76px] min-h-[60px] active:bg-amber-900/60 ${panel}`}>
             &#9664;
           </button>
-          <button ref={dumpRef} type="button"
-            className={`pointer-events-auto touch-none mx-auto pointer-coarse:mx-0 px-5 py-3 text-amber-300 border-amber-500 disabled:opacity-40 ${panel}`}>
-            Dump a crate
-          </button>
-          <button ref={rightRef} type="button" aria-label="Steer right"
-            className={`pointer-events-auto hidden pointer-coarse:block touch-none text-2xl px-5 py-3 min-w-[76px] ${panel}`}>
-            &#9654;
-          </button>
+          <div className={`flex gap-2.5 items-end ${showPads ? '' : 'mx-auto'}`}>
+            <button ref={dumpRef} type="button"
+              className={`pointer-events-auto touch-none px-4 text-amber-300 border-amber-500 disabled:opacity-40 active:bg-amber-900/60 ${showPads ? 'min-h-[60px]' : 'py-3 px-5'} ${panel}`}>
+              Dump a crate
+            </button>
+            <button ref={rightRef} type="button" aria-label="Steer right" hidden={!showPads}
+              className={`pointer-events-auto touch-none text-2xl min-w-[76px] min-h-[60px] active:bg-amber-900/60 ${panel}`}>
+              &#9654;
+            </button>
+          </div>
         </div>
       </div>
     </div>
