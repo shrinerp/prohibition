@@ -8,6 +8,8 @@ import {
   chaseMinSeconds,
   validateChaseResult,
   resolveRunChase,
+  newChaseSeed,
+  planCrateRemoval,
   type ChaseContext,
   type ChaseResult,
 } from '../src/game/chase'
@@ -174,5 +176,59 @@ describe('resolveRunChase()', () => {
     const out = resolveRunChase({ seed: 7, escaped: true, cargoKept: 0, cargoDumped: 0, cargoSmashed: 0, seconds: 45 }, empty, 2)
     expect(out.escaped).toBe(true)
     expect(out.cratesLost).toBe(0)
+  })
+})
+
+describe('newChaseSeed()', () => {
+  it('returns positive 31-bit integers that vary', () => {
+    const seeds = Array.from({ length: 200 }, () => newChaseSeed())
+    for (const seed of seeds) {
+      expect(Number.isInteger(seed)).toBe(true)
+      expect(seed).toBeGreaterThan(0)
+      expect(seed).toBeLessThanOrEqual(0x7fffffff)
+    }
+    expect(new Set(seeds).size).toBeGreaterThan(190)
+  })
+
+  it('survives a JSON round trip, as it is stored in pending_police_encounter', () => {
+    const seed = newChaseSeed()
+    expect(JSON.parse(JSON.stringify({ chaseSeed: seed })).chaseSeed).toBe(seed)
+  })
+})
+
+describe('planCrateRemoval()', () => {
+  const cargo = [
+    { alcoholType: 'whiskey', quantity: 4 },
+    { alcoholType: 'beer', quantity: 3 },
+    { alcoholType: 'gin', quantity: 5 },
+  ]
+
+  it('takes nothing when nothing was lost', () => {
+    expect(planCrateRemoval(cargo, 0)).toEqual([])
+    expect(planCrateRemoval(cargo, -2)).toEqual([])
+  })
+
+  it('takes units in alphabetical order of alcohol type, whatever order the rows arrive in', () => {
+    const expected = [{ alcoholType: 'beer', take: 3 }, { alcoholType: 'gin', take: 2 }]
+    expect(planCrateRemoval(cargo, 5)).toEqual(expected)
+    expect(planCrateRemoval([...cargo].reverse(), 5)).toEqual(expected)
+  })
+
+  it('never takes more than the vehicle holds', () => {
+    const plan = planCrateRemoval(cargo, 99)
+    expect(plan.reduce((sum, p) => sum + p.take, 0)).toBe(12)
+  })
+
+  it('skips empty rows and does not change its input', () => {
+    const rows = [{ alcoholType: 'beer', quantity: 0 }, { alcoholType: 'rum', quantity: 2 }]
+    expect(planCrateRemoval(rows, 1)).toEqual([{ alcoholType: 'rum', take: 1 }])
+    expect(rows).toEqual([{ alcoholType: 'beer', quantity: 0 }, { alcoholType: 'rum', quantity: 2 }])
+  })
+
+  it('removes exactly what resolveRunChase reports as lost', () => {
+    const ctx12: ChaseContext = { seed: 5, vehicleId: 'workhorse', cargoAtStop: 12 }
+    const out = resolveRunChase({ seed: 5, escaped: true, cargoKept: 8, cargoDumped: 3, cargoSmashed: 1, seconds: 50 }, ctx12, 2)
+    const plan = planCrateRemoval(cargo, out.cratesLost)
+    expect(plan.reduce((sum, p) => sum + p.take, 0)).toBe(4)
   })
 })

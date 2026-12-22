@@ -12,6 +12,7 @@ import {
   rollFedStop, calculateFedFineCost, calculateFedJailTime,
   type PopulationTier
 } from '../game/police'
+import { resolveRunChase, newChaseSeed, planCrateRemoval } from '../game/chase'
 import { applyBribeDuration, applyMovementModifier, applyCargoMultiplier, applyTakeoverCostModifier, applyProductionModifier, applyHeatModifier, getCharacter } from '../game/characters'
 import { runNpcTurn } from '../game/npc'
 import { PROXIMITY_RADIUS, STASH_COST, MAX_JAIL_SEASONS, boobytrapCost, coordDistance, ALCOHOL_EMOJI } from '../game/stash'
@@ -554,12 +555,15 @@ gamesRouter.post('/:id/turn', async (c) => {
   type Action = {
     type: string; targetPath?: number[]; roll?: number; cityId?: number
     alcoholType?: string; quantity?: number; vehicleId?: number; choice?: string; duration?: number
+    chase?: unknown  // client-reported getaway chase result, only with police_resolve + choice 'run'
     vehicles?: Array<{ vehicleId: number; targetPath: number[]; allocatedPoints: number }>
   }
-  type EncounterEntry = { vehicleId?: number; bribeCost: number; populationTier: string; heat: number; encounterType?: 'local' | 'fed'; fineCost?: number; jailSeasons?: number; cargoUnits?: number }
+  type EncounterEntry = { vehicleId?: number; bribeCost: number; populationTier: string; heat: number; encounterType?: 'local' | 'fed'; fineCost?: number; jailSeasons?: number; cargoUnits?: number; chaseSeed?: number }
   let policeEncounterResult: EncounterEntry | null = null
   let fedEncounterResult: { fineCost: number; jailSeasons: number; cargoUnits: number } | null = null
   let fedStopWasTerminal = false  // pay/jail end the turn; snitch does not
+  // Set when a Run was resolved with a chase result, so the client can show what the server decided
+  let chaseOutcome: { escaped: boolean; decidedBy: 'chase' | 'dice'; cratesLost: number; jailSeasons: number } | null = null
   let accusationResult: { success: boolean; targetName: string } | null = null
   let accusationFiled = false
   const displayName = (playerRow.display_name ?? 'Someone').replace(/@.*$/, '')
@@ -582,6 +586,22 @@ gamesRouter.post('/:id/turn', async (c) => {
     )
   }
 
+  // ── Police encounter payload ───────────────────────────────────────────────
+  // What the client needs to offer the getaway chase: the stopped vehicle's type,
+  // its current cargo, and the seed issued with the encounter. Encounters created
+  // before chase seeds existed have no seed, so the client only offers the dice.
+  const policeEncounterPayload = async (e: EncounterEntry) => {
+    const vehicle = e.vehicleId != null ? playerVehicles.find(v => v.id === e.vehicleId) : undefined
+    let chase: { seed: number; vehicleType: string; cargoUnits: number } | undefined
+    if (vehicle && e.chaseSeed != null) {
+      const row = await c.env.PROHIBITIONDB.prepare(
+        `SELECT COALESCE(SUM(quantity), 0) AS used FROM vehicle_inventory WHERE vehicle_id = ?`
+      ).bind(vehicle.id).first<{ used: number }>()
+      chase = { seed: e.chaseSeed, vehicleType: vehicle.vehicle_type, cargoUnits: row?.used ?? 0 }
+    }
+    return { vehicleId: e.vehicleId, bribeCost: e.bribeCost, populationTier: e.populationTier, heat: e.heat, chase }
+  }
+
   // ── Pre-flight: surface any encounter already waiting in the queue ──────────
   // Handles cases where an encounter was injected externally (e.g. debug endpoint)
   // or a previous request wrote to the queue without returning it to the client.
@@ -592,7 +612,7 @@ gamesRouter.post('/:id/turn', async (c) => {
       if (preFirst.encounterType === 'fed') {
         return c.json({ success: true, fedEncounter: { fineCost: preFirst.fineCost!, jailSeasons: preFirst.jailSeasons!, cargoUnits: preFirst.cargoUnits! } } as object)
       } else {
-        return c.json({ success: true, policeEncounter: { vehicleId: preFirst.vehicleId, bribeCost: preFirst.bribeCost, populationTier: preFirst.populationTier, heat: preFirst.heat } } as object)
+        return c.json({ success: true, policeEncounter: await policeEncounterPayload(preFirst) } as object)
       }
     }
   }
@@ -662,7 +682,28 @@ gamesRouter.post('/:id/turn', async (c) => {
 
       } else if (choice === 'run') {
         const runRoll = Math.ceil(Math.random() * 6) + Math.ceil(Math.random() * 6)
-        const rr = resolveRun(runRoll)
+        let rr = resolveRun(runRoll)
+        // Played as a getaway chase: a plausible result decides the run and costs the crates
+        // that were dumped or smashed; an implausible one is ignored in favour of the dice roll.
+        const chaseVehicle = encounter.vehicleId != null ? playerVehicles.find(v => v.id === encounter.vehicleId) : undefined
+        if (action.chase !== undefined && chaseVehicle) {
+          const { results: cargoRows } = await c.env.PROHIBITIONDB.prepare(
+            `SELECT alcohol_type, quantity FROM vehicle_inventory WHERE vehicle_id = ? AND quantity > 0`
+          ).bind(chaseVehicle.id).all<{ alcohol_type: string; quantity: number }>()
+          const cargo = cargoRows.map(r => ({ alcoholType: r.alcohol_type, quantity: r.quantity }))
+          const out = resolveRunChase(action.chase, {
+            seed: encounter.chaseSeed ?? NaN,   // no seed issued → never matches → dice
+            vehicleId: chaseVehicle.vehicle_type,
+            cargoAtStop: cargo.reduce((sum, r) => sum + r.quantity, 0),
+          }, runRoll)
+          for (const { alcoholType, take } of planCrateRemoval(cargo, out.cratesLost)) {
+            await c.env.PROHIBITIONDB.prepare(
+              `UPDATE vehicle_inventory SET quantity = quantity - ? WHERE vehicle_id = ? AND alcohol_type = ?`
+            ).bind(take, chaseVehicle.id, alcoholType).run()
+          }
+          rr = { escaped: out.escaped, jailSeasons: out.jailSeasons, heatDelta: out.heatDelta }
+          chaseOutcome = { escaped: out.escaped, decidedBy: out.decidedBy, cratesLost: out.cratesLost, jailSeasons: out.jailSeasons }
+        }
         const newHeat = Math.max(0, Math.min(100, freshHeat + rr.heatDelta))
         const remaining2 = queue.length > 0 ? JSON.stringify(queue) : null
         if (rr.escaped) {
@@ -843,14 +884,15 @@ gamesRouter.post('/:id/turn', async (c) => {
           const existing = playerRow.pending_police_encounter
             ? JSON.parse(playerRow.pending_police_encounter) as EncounterEntry[]
             : []
-          existing.push({ vehicleId: vehicleRow.id, bribeCost, populationTier: tier, heat: currentHeat, encounterType: 'local' })
+          const moveEncounter: EncounterEntry = { vehicleId: vehicleRow.id, bribeCost, populationTier: tier, heat: currentHeat, encounterType: 'local', chaseSeed: newChaseSeed() }
+          existing.push(moveEncounter)
           const newJson = JSON.stringify(existing)
           await c.env.PROHIBITIONDB.prepare(
             `UPDATE game_players SET pending_police_encounter = ? WHERE id = ?`
           ).bind(newJson, playerRow.id).run()
           playerRow.pending_police_encounter = newJson
           if (!policeEncounterResult && !fedEncounterResult) {
-            policeEncounterResult = { vehicleId: vehicleRow.id, bribeCost, populationTier: tier, heat: currentHeat, encounterType: 'local' }
+            policeEncounterResult = moveEncounter
           }
         }
 
@@ -1281,14 +1323,15 @@ gamesRouter.post('/:id/turn', async (c) => {
                     const existing = playerRow.pending_police_encounter
                       ? (JSON.parse(playerRow.pending_police_encounter) as Array<unknown>)
                       : []
-                    existing.push({ vehicleId: vehicleRow.id, bribeCost, populationTier: tier, heat: heatAfterSteal })
+                    const stealEncounter: EncounterEntry = { vehicleId: vehicleRow.id, bribeCost, populationTier: tier, heat: heatAfterSteal, chaseSeed: newChaseSeed() }
+                    existing.push(stealEncounter)
                     const newJson = JSON.stringify(existing)
                     await c.env.PROHIBITIONDB.prepare(
                       `UPDATE game_players SET pending_police_encounter = ? WHERE id = ?`
                     ).bind(newJson, playerRow.id).run()
                     playerRow.pending_police_encounter = newJson
                     if (!policeEncounterResult) {
-                      policeEncounterResult = { vehicleId: vehicleRow.id, bribeCost, populationTier: tier, heat: heatAfterSteal }
+                      policeEncounterResult = stealEncounter
                     }
                   }
                 }
@@ -1851,11 +1894,11 @@ gamesRouter.post('/:id/turn', async (c) => {
   // If an encounter was triggered this turn, hold the turn until the player resolves it
   if (fedEncounterResult) {
     await flushLedger()
-    return c.json({ success: true, fedEncounter: fedEncounterResult } as object)
+    return c.json({ success: true, fedEncounter: fedEncounterResult, chaseOutcome: chaseOutcome ?? undefined } as object)
   }
   if (policeEncounterResult) {
     await flushLedger()
-    return c.json({ success: true, policeEncounter: policeEncounterResult } as object)
+    return c.json({ success: true, policeEncounter: await policeEncounterPayload(policeEncounterResult), chaseOutcome: chaseOutcome ?? undefined } as object)
   }
 
   // Market/free actions (buy, sell, pickup, sell_city_stock, upgrade_*, claim_city, bribe_official)
@@ -2133,7 +2176,7 @@ gamesRouter.post('/:id/turn', async (c) => {
     ).bind(nextIndex, nextSeason, gameId).run()
     await recordLeaderboardEntries(c.env.PROHIBITIONDB, gameId, playerRow.total_seasons, playerRow.current_season).catch(() => {})
     await flushLedger()
-    return c.json({ success: true, gameEnded: true, celebrations: celebrations.length > 0 ? celebrations : undefined, accusationResult: accusationResult ?? undefined })
+    return c.json({ success: true, gameEnded: true, celebrations: celebrations.length > 0 ? celebrations : undefined, accusationResult: accusationResult ?? undefined, chaseOutcome: chaseOutcome ?? undefined })
   }
 
   // ── Season rollover ───────────────────────────────────────────────────────
@@ -2257,7 +2300,7 @@ gamesRouter.post('/:id/turn', async (c) => {
 
   await flushLedger()
   console.log(`[turn] OK game=${gameId} user=${userId} ms=${Date.now() - t0}`)
-  return c.json({ success: true, celebrations: celebrations.length > 0 ? celebrations : undefined, accusationResult: accusationResult ?? undefined })
+  return c.json({ success: true, celebrations: celebrations.length > 0 ? celebrations : undefined, accusationResult: accusationResult ?? undefined, chaseOutcome: chaseOutcome ?? undefined })
 })
 
 gamesRouter.get('/:id/market', async (c) => {
