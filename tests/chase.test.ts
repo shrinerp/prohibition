@@ -51,9 +51,31 @@ describe('chaseTopSpeed()', () => {
 
 describe('police chase helpers', () => {
   it('police get faster with heat and clamp outside 0-100', () => {
-    expect(chasePoliceSpeed(80)).toBeGreaterThan(chasePoliceSpeed(20))
-    expect(chasePoliceSpeed(-10)).toBe(chasePoliceSpeed(0))
-    expect(chasePoliceSpeed(250)).toBe(chasePoliceSpeed(100))
+    expect(chasePoliceSpeed(80, 'workhorse')).toBeGreaterThan(chasePoliceSpeed(20, 'workhorse'))
+    expect(chasePoliceSpeed(-10, 'workhorse')).toBe(chasePoliceSpeed(0, 'workhorse'))
+    expect(chasePoliceSpeed(250, 'workhorse')).toBe(chasePoliceSpeed(100, 'workhorse'))
+  })
+
+  it('police are matched to the vehicle: always slower than it empty, by the same share for every vehicle', () => {
+    for (const heat of [0, 50, 100]) {
+      const shares = Object.keys(VEHICLES).map(id => chasePoliceSpeed(heat, id) / chaseTopSpeed(id, 0))
+      for (const share of shares) {
+        expect(share).toBeLessThan(1)
+        expect(share).toBeCloseTo(shares[0], 9)
+      }
+    }
+  })
+
+  it('police outrun a fully loaded vehicle from mid heat up, so cargo has to be traded for speed', () => {
+    for (const id of Object.keys(VEHICLES)) {
+      const full = chaseTopSpeed(id, VEHICLES[id].cargoSlots)
+      expect(chasePoliceSpeed(0, id)).toBeLessThan(full)
+      expect(chasePoliceSpeed(35, id)).toBeGreaterThan(full)
+    }
+  })
+
+  it('treats an unknown vehicle as a standard one', () => {
+    expect(chasePoliceSpeed(40, 'zeppelin')).toBe(chasePoliceSpeed(40, 'workhorse'))
   })
 
   it('sends one, two or three cars by heat band', () => {
@@ -129,12 +151,14 @@ describe('validateChaseResult()', () => {
 })
 
 describe('resolveRunChase()', () => {
-  it('a plausible escape matches a winning dice run and loses dumped and smashed units', () => {
+  it('a plausible escape adds the chase escape heat and loses dumped and smashed units', () => {
     const out = resolveRunChase(result(), ctx, 2)
     const dice = resolveRun(12)
     expect(out.escaped).toBe(true)
     expect(out.jailSeasons).toBe(0)
-    expect(out.heatDelta).toBe(dice.heatDelta)
+    expect(out.heatDelta).toBe(CHASE.escapeHeat)
+    expect(out.heatDelta).toBeGreaterThan(dice.heatDelta)
+    expect(out.heatDelta).toBeLessThan(HEAT_CHANGES.runFail)
     expect(out.cratesLost).toBe(3)
     expect(out.decidedBy).toBe('chase')
     expect(out.rejection).toBeNull()

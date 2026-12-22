@@ -90,7 +90,8 @@ export default function PoliceDialog({
             <div>
               <p className="font-bold text-red-400 text-sm">💨 Make a Run For It</p>
               <p className="text-xs text-stone-500 mt-0.5">
-                Escape → heat +5. Caught → jail 2 seasons (heat +25).
+                Caught → jail 2 seasons (heat +25). Escape → heat +10 if you drive, +5 on the dice.
+                Crates you dump or smash on the drive are lost.
               </p>
             </div>
             {canDrive && onDrive && (

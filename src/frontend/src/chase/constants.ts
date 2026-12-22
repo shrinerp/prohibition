@@ -28,13 +28,45 @@ export const CHASE = {
   runLength: 1100,
   baseSpeed: 27,
   speedExponent: 0.6,
-  fullLoadPenalty: 0.16,
-  perUnitPenalty: 0.002,
-  policeBaseSpeed: 23,
-  policeSpeedPerHeat: 0.06,
+  fullLoadPenalty: 0.18,
+  policeSpeedShare: 0.8,
+  policeSharePerHeat: 0.0018,
+  escapeHeat: 10,
   maxSeconds: 600,
   startGraceSeconds: 45,
   clockSkewSeconds: 3,
+} as const
+
+/**
+ * How the chase plays, as opposed to how fast things go. Frontend only: the
+ * server never re-runs a chase. Tuned together with the speeds above; see
+ * docs/chase-balance.md before changing any of them.
+ */
+export const CHASE_SIM = {
+  /** Share of top speed kept off the road. */
+  offRoadSpeed: 0.4,
+  /** Share of speed kept after any crash, and the further share kept after hitting a tree or pole. */
+  crashSpeedKept: 0.35,
+  obstacleSpeedKept: 0.5,
+  /** Seconds of police on the bumper that fill the meter, and seconds clear that empty it. */
+  meterFillSeconds: 4,
+  meterDrainSeconds: 6,
+  /** Meter added by each ram from behind. */
+  ramMeter: 0.1,
+  /** Seconds a police car is out of the chase after hitting a crate or traffic. */
+  copStunSeconds: 3,
+  /** How far from the centre line police will follow. Wider than the road, so the verge is no refuge. */
+  copLatLimit: 9.5,
+  /** Metres behind the player the first police car starts, and the spacing of the rest. */
+  copHeadStart: 48,
+  copSpacing: 30,
+  /** Police further back than this speed up to close the gap, so they are always on the player's tail. */
+  catchUpGap: 12,
+  catchUpBoost: 6,
+  /** How hard a bend pushes the car outward. High enough that an unsteered car leaves the road. */
+  curvePush: 3,
+  /** Seconds between crates when dumping. */
+  dumpCooldown: 0.25,
 } as const
 
 export const CHASE_TRAFFIC_GAP: Record<PopulationTier, number> = {
@@ -65,15 +97,16 @@ export interface ChaseResult {
 export function chaseTopSpeed(vehicleId: string, cargo: number): number {
   const vehicle = CHASE_VEHICLES[vehicleId]
   if (!vehicle) return 0
-  const units = Math.max(0, cargo)
-  const loadFraction = Math.min(1, units / vehicle.cargoSlots)
+  const loadFraction = Math.min(1, Math.max(0, cargo) / vehicle.cargoSlots)
   const empty = CHASE.baseSpeed * Math.pow(vehicle.movementMultiplier, CHASE.speedExponent)
-  return empty * (1 - CHASE.fullLoadPenalty * loadFraction - CHASE.perUnitPenalty * units)
+  return empty * (1 - CHASE.fullLoadPenalty * loadFraction)
 }
 
-export function chasePoliceSpeed(heat: number): number {
+export function chasePoliceSpeed(heat: number, vehicleId: string): number {
   const h = Math.max(0, Math.min(100, heat))
-  return CHASE.policeBaseSpeed + h * CHASE.policeSpeedPerHeat
+  const vehicle = CHASE_VEHICLES[vehicleId]
+  const empty = CHASE.baseSpeed * Math.pow(vehicle ? vehicle.movementMultiplier : 1, CHASE.speedExponent)
+  return empty * (CHASE.policeSpeedShare + h * CHASE.policeSharePerHeat)
 }
 
 export function chasePoliceCount(heat: number): number {

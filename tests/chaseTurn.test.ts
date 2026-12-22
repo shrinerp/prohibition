@@ -116,7 +116,7 @@ describe('police_resolve run with a chase result', () => {
     expect(inventoryWrites(writes).map(w => w.binds)).toEqual([[4, 10, 'beer'], [1, 10, 'whiskey']])
     const update = playerWrite(writes)
     expect(update.sql).not.toMatch(/jail_until_season/)
-    expect(update.binds[0]).toBe(45)
+    expect(update.binds[0]).toBe(50)   // heat 40 + CHASE.escapeHeat
   })
 
   it('a plausible capture jails the player and still removes the lost crates', async () => {
