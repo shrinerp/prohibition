@@ -155,6 +155,9 @@ export interface FedStopContext {
   playerCount: number
   federalBribeActive: boolean
   cityBribed: boolean
+  /** Where the game is in its run. Passed by the turn engine; the roll does not use them yet. */
+  currentSeason?: number
+  totalSeasons?: number
 }
 
 /**

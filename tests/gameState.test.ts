@@ -103,6 +103,15 @@ describe('GET /api/games/:id/state', () => {
     const db = makeSequentialDb([
       // AuthService.validateSession: find session
       { first: { user_id: 42, expires_at: new Date(Date.now() + 86400000).toISOString() } },
+      // advancePastBlockedPlayers — game row (current_player_index 0 = active human; no advance needed)
+      { first: {
+        current_player_index: 0, current_season: 3, max_players: 5, status: 'active'
+      }},
+      // advancePastBlockedPlayers — all players
+      { all: [
+        { id: 1, turn_order: 0, is_npc: 0, jail_until_season: null },
+        { id: 2, turn_order: 1, is_npc: 1, jail_until_season: null },
+      ]},
       // game row
       { first: {
         id: 'game-1', status: 'active', current_season: 3, total_seasons: 52,
