@@ -29,6 +29,10 @@ export const CHASE = {
   policeSpeedPerHeat: 0.06,
   /** Longest run the server will believe, in seconds. */
   maxSeconds: 600,
+  /** Seconds allowed between starting a chase and its result arriving, on top of the run itself (loading, network). */
+  startGraceSeconds: 45,
+  /** How many seconds a result may claim beyond the time that has really passed. */
+  clockSkewSeconds: 3,
 } as const
 
 /** Average metres between cars on the road, by city size. Smaller is busier. */
@@ -60,12 +64,19 @@ export interface ChaseContext {
   vehicleId: string
   /** Units aboard the stopped vehicle when the encounter was created. */
   cargoAtStop: number
+  /**
+   * Real seconds since the player started the chase, or null if they never did.
+   * Leave undefined to skip the timing checks.
+   */
+  elapsedSeconds?: number | null
 }
 
 export type ChaseRejection =
   | 'malformed'
   | 'unknown_vehicle'
   | 'seed_mismatch'
+  | 'not_started'
+  | 'timing'
   | 'cargo_mismatch'
   | 'too_fast'
   | 'too_slow'
@@ -130,6 +141,14 @@ export function validateChaseResult(result: unknown, ctx: ChaseContext): ChaseRe
 
   if (!VEHICLES[ctx.vehicleId]) return 'unknown_vehicle'
   if (r.seed !== ctx.seed) return 'seed_mismatch'
+  if (ctx.elapsedSeconds !== undefined) {
+    // A chase must be started on the server before its result counts, and the
+    // result has to arrive about as long after the start as the run took. That
+    // rules out a made-up result and a second attempt after a bad first one.
+    if (ctx.elapsedSeconds === null) return 'not_started'
+    if (ctx.elapsedSeconds < r.seconds - CHASE.clockSkewSeconds) return 'timing'
+    if (ctx.elapsedSeconds > r.seconds + CHASE.startGraceSeconds) return 'timing'
+  }
   if (r.cargoKept + r.cargoDumped + r.cargoSmashed !== ctx.cargoAtStop) return 'cargo_mismatch'
   if (r.seconds > CHASE.maxSeconds) return 'too_slow'
   if (r.escaped && r.seconds < chaseMinSeconds(ctx.vehicleId)) return 'too_fast'
@@ -183,4 +202,10 @@ export function planCrateRemoval(rows: CargoRow[], cratesLost: number): Array<{ 
     remaining -= take
   }
   return plan
+}
+
+/** Real seconds since a chase was started, or null if it never was. */
+export function chaseElapsedSeconds(startedAtMs: number | null | undefined, nowMs: number): number | null {
+  if (typeof startedAtMs !== 'number' || !Number.isFinite(startedAtMs)) return null
+  return Math.max(0, (nowMs - startedAtMs) / 1000)
 }

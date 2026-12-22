@@ -12,7 +12,7 @@ import {
   rollFedStop, calculateFedFineCost, calculateFedJailTime,
   type PopulationTier
 } from '../game/police'
-import { resolveRunChase, newChaseSeed, planCrateRemoval } from '../game/chase'
+import { resolveRunChase, newChaseSeed, planCrateRemoval, chaseElapsedSeconds } from '../game/chase'
 import { applyBribeDuration, applyMovementModifier, applyCargoMultiplier, applyTakeoverCostModifier, applyProductionModifier, applyHeatModifier, getCharacter } from '../game/characters'
 import { runNpcTurn } from '../game/npc'
 import { PROXIMITY_RADIUS, STASH_COST, MAX_JAIL_SEASONS, boobytrapCost, coordDistance, ALCOHOL_EMOJI } from '../game/stash'
@@ -558,7 +558,7 @@ gamesRouter.post('/:id/turn', async (c) => {
     chase?: unknown  // client-reported getaway chase result, only with police_resolve + choice 'run'
     vehicles?: Array<{ vehicleId: number; targetPath: number[]; allocatedPoints: number }>
   }
-  type EncounterEntry = { vehicleId?: number; bribeCost: number; populationTier: string; heat: number; encounterType?: 'local' | 'fed'; fineCost?: number; jailSeasons?: number; cargoUnits?: number; chaseSeed?: number }
+  type EncounterEntry = { vehicleId?: number; bribeCost: number; populationTier: string; heat: number; encounterType?: 'local' | 'fed'; fineCost?: number; jailSeasons?: number; cargoUnits?: number; chaseSeed?: number; chaseStartedAt?: number }
   let policeEncounterResult: EncounterEntry | null = null
   let fedEncounterResult: { fineCost: number; jailSeasons: number; cargoUnits: number } | null = null
   let fedStopWasTerminal = false  // pay/jail end the turn; snitch does not
@@ -592,14 +592,34 @@ gamesRouter.post('/:id/turn', async (c) => {
   // before chase seeds existed have no seed, so the client only offers the dice.
   const policeEncounterPayload = async (e: EncounterEntry) => {
     const vehicle = e.vehicleId != null ? playerVehicles.find(v => v.id === e.vehicleId) : undefined
-    let chase: { seed: number; vehicleType: string; cargoUnits: number } | undefined
+    let chase: { seed: number; vehicleType: string; cargoUnits: number; started: boolean } | undefined
     if (vehicle && e.chaseSeed != null) {
       const row = await c.env.PROHIBITIONDB.prepare(
         `SELECT COALESCE(SUM(quantity), 0) AS used FROM vehicle_inventory WHERE vehicle_id = ?`
       ).bind(vehicle.id).first<{ used: number }>()
-      chase = { seed: e.chaseSeed, vehicleType: vehicle.vehicle_type, cargoUnits: row?.used ?? 0 }
+      // `started` means the chase was already begun once: the client must not offer it again.
+      chase = { seed: e.chaseSeed, vehicleType: vehicle.vehicle_type, cargoUnits: row?.used ?? 0, started: e.chaseStartedAt != null }
     }
     return { vehicleId: e.vehicleId, bribeCost: e.bribeCost, populationTier: e.populationTier, heat: e.heat, chase }
+  }
+
+  // ── Chase start ─────────────────────────────────────────────────────────────
+  // The client sends this when the player chooses to drive. Recording the start
+  // time is what stops a reload from buying a second attempt: a chase can only
+  // be started once, and its result must arrive about one run-length later.
+  if (playerRow.pending_police_encounter && (actions as Action[]).some(a => a.type === 'chase_start')) {
+    const startQueue = JSON.parse(playerRow.pending_police_encounter) as EncounterEntry[]
+    const head = startQueue[0]
+    if (head && head.encounterType !== 'fed') {
+      if (head.chaseSeed != null && head.chaseStartedAt == null) {
+        head.chaseStartedAt = Date.now()
+        await c.env.PROHIBITIONDB.prepare(
+          `UPDATE game_players SET pending_police_encounter = ? WHERE id = ?`
+        ).bind(JSON.stringify(startQueue), playerRow.id).run()
+        return c.json({ success: true, chaseStarted: true, policeEncounter: await policeEncounterPayload(head) } as object)
+      }
+      return c.json({ success: true, chaseStarted: false, policeEncounter: await policeEncounterPayload(head) } as object)
+    }
   }
 
   // ── Pre-flight: surface any encounter already waiting in the queue ──────────
@@ -695,6 +715,7 @@ gamesRouter.post('/:id/turn', async (c) => {
             seed: encounter.chaseSeed ?? NaN,   // no seed issued → never matches → dice
             vehicleId: chaseVehicle.vehicle_type,
             cargoAtStop: cargo.reduce((sum, r) => sum + r.quantity, 0),
+            elapsedSeconds: chaseElapsedSeconds(encounter.chaseStartedAt, Date.now()),
           }, runRoll)
           for (const { alcoholType, take } of planCrateRemoval(cargo, out.cratesLost)) {
             await c.env.PROHIBITIONDB.prepare(

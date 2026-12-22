@@ -8,7 +8,16 @@ interface PoliceDialogProps {
   cash: number
   onSubmit: () => void
   onBribe: () => void
+  /** Run, decided by the dice. */
   onRun: () => void
+  /** True when the getaway chase can be offered for this stop. */
+  canDrive?: boolean
+  /** True when the player already started the chase once and left it. */
+  chaseAbandoned?: boolean
+  /** True while the chase is being started. */
+  driveBusy?: boolean
+  /** Run, played as the getaway chase. */
+  onDrive?: () => void
 }
 
 function HeatBar({ heat }: { heat: number }) {
@@ -27,7 +36,8 @@ function outcomeText(heat: number, cargo: number): string {
 }
 
 export default function PoliceDialog({
-  heat, bribeCost, populationTier, totalCargo, cash, onSubmit, onBribe, onRun
+  heat, bribeCost, populationTier, totalCargo, cash, onSubmit, onBribe, onRun,
+  canDrive = false, chaseAbandoned = false, driveBusy = false, onDrive
 }: PoliceDialogProps) {
   const canAffordBribe = cash >= bribeCost
 
@@ -84,16 +94,37 @@ export default function PoliceDialog({
             </p>
           </button>
 
-          {/* Run */}
-          <button
-            onClick={onRun}
-            className="w-full rounded border border-red-800 bg-red-950/30 hover:bg-red-900/30 p-3 text-left transition"
-          >
-            <p className="font-bold text-red-400 text-sm">💨 Make a Run For It</p>
-            <p className="text-xs text-stone-500 mt-0.5">
-              Roll 2d6. Beat 8 → escape (heat +5). Fail → jail 2 seasons (heat +30).
-            </p>
-          </button>
+          {/* Run: drive the getaway yourself, or leave it to the dice */}
+          <div className="rounded border border-red-800 bg-red-950/30 p-3 space-y-2">
+            <div>
+              <p className="font-bold text-red-400 text-sm">💨 Make a Run For It</p>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Escape → heat +5. Caught → jail 2 seasons (heat +25).
+              </p>
+            </div>
+            {canDrive && onDrive && (
+              <button
+                onClick={onDrive}
+                disabled={driveBusy}
+                className="w-full rounded border border-red-700 bg-red-900/40 hover:bg-red-800/50 disabled:opacity-50 px-3 py-2 text-left transition"
+              >
+                <p className="font-bold text-red-200 text-sm">{driveBusy ? 'Starting the engine…' : 'Drive it'}</p>
+                <p className="text-xs text-stone-400 mt-0.5">
+                  Outrun them to the county line. Any crates you dump or smash are gone. One attempt.
+                </p>
+              </button>
+            )}
+            {chaseAbandoned && (
+              <p className="text-xs text-amber-400">You already bailed out of the chase. The dice are all that is left.</p>
+            )}
+            <button
+              onClick={onRun}
+              className="w-full rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 px-3 py-2 text-left transition"
+            >
+              <p className="font-bold text-stone-200 text-sm">Roll the dice</p>
+              <p className="text-xs text-stone-500 mt-0.5">2d6. Beat 8 to escape. No cargo at risk.</p>
+            </button>
+          </div>
         </div>
       </div>
     </div>

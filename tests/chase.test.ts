@@ -10,6 +10,7 @@ import {
   resolveRunChase,
   newChaseSeed,
   planCrateRemoval,
+  chaseElapsedSeconds,
   type ChaseContext,
   type ChaseResult,
 } from '../src/game/chase'
@@ -230,5 +231,38 @@ describe('planCrateRemoval()', () => {
     const out = resolveRunChase({ seed: 5, escaped: true, cargoKept: 8, cargoDumped: 3, cargoSmashed: 1, seconds: 50 }, ctx12, 2)
     const plan = planCrateRemoval(cargo, out.cratesLost)
     expect(plan.reduce((sum, p) => sum + p.take, 0)).toBe(4)
+  })
+})
+
+describe('chase timing', () => {
+  it('skips the timing checks when no elapsed time is given', () => {
+    expect(validateChaseResult(result(), ctx)).toBeNull()
+  })
+
+  it('rejects a result for a chase that was never started', () => {
+    expect(validateChaseResult(result(), { ...ctx, elapsedSeconds: null })).toBe('not_started')
+  })
+
+  it('accepts a result that arrives between the run length and the grace period', () => {
+    expect(validateChaseResult(result({ seconds: 48 }), { ...ctx, elapsedSeconds: 48 })).toBeNull()
+    expect(validateChaseResult(result({ seconds: 48 }), { ...ctx, elapsedSeconds: 48 - CHASE.clockSkewSeconds })).toBeNull()
+    expect(validateChaseResult(result({ seconds: 48 }), { ...ctx, elapsedSeconds: 48 + CHASE.startGraceSeconds })).toBeNull()
+  })
+
+  it('rejects a result that claims more time than has passed, or arrives too late', () => {
+    expect(validateChaseResult(result({ seconds: 48 }), { ...ctx, elapsedSeconds: 40 })).toBe('timing')
+    expect(validateChaseResult(result({ seconds: 48 }), { ...ctx, elapsedSeconds: 48 + CHASE.startGraceSeconds + 1 })).toBe('timing')
+  })
+
+  it('checks the seed before the timing', () => {
+    expect(validateChaseResult(result({ seed: 1 }), { ...ctx, elapsedSeconds: null })).toBe('seed_mismatch')
+  })
+
+  it('chaseElapsedSeconds turns a start time into seconds, or null if there is none', () => {
+    expect(chaseElapsedSeconds(1_000, 31_000)).toBe(30)
+    expect(chaseElapsedSeconds(31_000, 1_000)).toBe(0)
+    expect(chaseElapsedSeconds(undefined, 1_000)).toBeNull()
+    expect(chaseElapsedSeconds(null, 1_000)).toBeNull()
+    expect(chaseElapsedSeconds(NaN, 1_000)).toBeNull()
   })
 })
