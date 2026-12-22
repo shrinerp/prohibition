@@ -159,3 +159,28 @@ export function resolveRunChase(result: unknown, ctx: ChaseContext, fallbackRoll
     rejection: null,
   }
 }
+
+/** A fresh seed to issue with a police encounter. Always a positive 31-bit integer. */
+export function newChaseSeed(): number {
+  return 1 + Math.floor(Math.random() * 0x7ffffffe)
+}
+
+export interface CargoRow { alcoholType: string; quantity: number }
+
+/**
+ * Decide which units leave a vehicle when `cratesLost` units were dumped or
+ * smashed. Units are taken in alphabetical order of alcohol type so the same
+ * cargo always loses the same units, and never more than the vehicle holds.
+ */
+export function planCrateRemoval(rows: CargoRow[], cratesLost: number): Array<{ alcoholType: string; take: number }> {
+  let remaining = Math.max(0, Math.floor(cratesLost))
+  const plan: Array<{ alcoholType: string; take: number }> = []
+  const sorted = rows.filter(r => r.quantity > 0).sort((a, b) => a.alcoholType.localeCompare(b.alcoholType))
+  for (const row of sorted) {
+    if (remaining <= 0) break
+    const take = Math.min(row.quantity, remaining)
+    plan.push({ alcoholType: row.alcoholType, take })
+    remaining -= take
+  }
+  return plan
+}

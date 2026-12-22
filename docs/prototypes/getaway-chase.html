@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getaway chase prototype</title>
+<meta name="claude:search" content="A playable low-poly 3D driving prototype set in the 1920s. You pick a vehicle, cargo load, police heat and city size, then steer a bootlegger's car down a country road at dusk, dodging traffic and dumping crates to shake police cars before the county line. An arcade car chase and endless-road style mini-game demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Limelight&family=Special+Elite&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout: full-bleed 3D stage; one sheet pinned left for setup and results; HUD hugs the edges. */
+  color-scheme: dark;
+  --ink: #1b1411;        /* sheet and HUD backing */
+  --paper: #ecdcb6;      /* text */
+  --muted: #b09a72;      /* secondary text */
+  --amber: #e7a53e;      /* the one accent: headlamps, progress, primary button */
+  --siren: #d2452e;      /* police, danger */
+  --dusk: #3a2433;       /* page background behind the canvas */
+  --line: rgba(231, 165, 62, 0.35);
+  --display: "Limelight", "Copperplate", "Georgia", serif;
+  --body: "Special Elite", "Courier New", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--dusk);
+  color: var(--paper);
+  font-family: var(--body);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-user-select: none; user-select: none;
+  touch-action: none;
+}
+#stage { position: absolute; inset: 0; }
+#stage canvas { display: block; width: 100%; height: 100%; }
+
+#alarm {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  box-shadow: inset 0 0 120px 30px var(--siren);
+}
+
+/* ---------- sheet (setup + result) ---------- */
+.sheet {
+  position: absolute; left: 16px; top: 16px; bottom: 16px;
+  width: min(390px, calc(100% - 32px));
+  overflow-y: auto;
+  background: rgba(27, 20, 17, 0.93);
+  border: 1px solid var(--line);
+  border-top: 5px double var(--amber);
+  padding: 22px 22px 18px;
+  display: flex; flex-direction: column; gap: 16px;
+  touch-action: pan-y;
+}
+.eyebrow { margin: 0; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+h1 {
+  margin: 0; font-family: var(--display); font-weight: 400;
+  font-size: clamp(40px, 9vw, 56px); line-height: 0.95; color: var(--amber);
+  text-wrap: balance; letter-spacing: 0.01em;
+}
+.sheet p { margin: 0; }
+.lede { max-width: 38ch; }
+.keys { color: var(--muted); font-size: 13.5px; }
+kbd {
+  font-family: var(--body); font-size: 12px; color: var(--paper);
+  border: 1px solid var(--line); padding: 1px 5px; border-radius: 3px;
+}
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+legend, .label {
+  padding: 0; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+  display: flex; justify-content: space-between; width: 100%;
+}
+legend b, .label b { color: var(--paper); font-weight: 400; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.seg { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.seg.four { grid-template-columns: repeat(4, 1fr); }
+.seg button {
+  font: inherit; color: var(--paper); background: transparent;
+  border: 1px solid var(--line); padding: 8px 8px 6px; text-align: left; cursor: pointer;
+  display: flex; flex-direction: column; gap: 1px; min-width: 0;
+}
+.seg.four button { text-align: center; align-items: center; padding: 8px 2px 6px; }
+.seg button small { color: var(--muted); font-size: 12px; }
+.seg button:hover { border-color: var(--amber); }
+.seg button[aria-pressed="true"] { background: var(--amber); color: var(--ink); border-color: var(--amber); }
+.seg button[aria-pressed="true"] small { color: #4a3515; }
+input[type="range"] { width: 100%; accent-color: var(--amber); margin: 0; height: 22px; }
+.readout {
+  margin: 0; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-variant-numeric: tabular-nums;
+}
+.readout dt { color: var(--muted); }
+.readout dd { margin: 0; text-align: right; }
+.hint { font-size: 13.5px; color: var(--muted); min-height: 2.9em; }
+.hint.warn { color: #f0b79d; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.btn {
+  font-family: var(--display); font-size: 21px; letter-spacing: 0.03em;
+  padding: 12px 18px 9px; cursor: pointer; border: 1px solid var(--amber);
+  background: var(--amber); color: var(--ink); flex: 1 1 auto;
+}
+.btn.ghost { background: transparent; color: var(--amber); }
+.btn:hover { filter: brightness(1.1); }
+:focus-visible { outline: 2px solid var(--paper); outline-offset: 2px; }
+.foot { font-size: 12.5px; color: var(--muted); }
+pre {
+  margin: 0; padding: 12px; background: rgba(0,0,0,0.35); border: 1px solid var(--line);
+  font-family: var(--body); font-size: 12.5px; line-height: 1.45; overflow-x: auto; color: var(--paper);
+  -webkit-user-select: text; user-select: text;
+}
+h1.lost { color: var(--siren); }
+
+/* ---------- HUD ---------- */
+#hud { position: absolute; inset: 0; pointer-events: none; }
+.track-wrap {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  width: min(600px, calc(100% - 32px));
+  background: rgba(27, 20, 17, 0.8); border: 1px solid var(--line); padding: 8px 14px 10px;
+}
+.track-labels { display: flex; justify-content: space-between; font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.track { position: relative; height: 4px; background: rgba(236, 220, 182, 0.22); margin: 9px 6px 4px; }
+.track i { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--siren); }
+.track i.me { background: var(--amber); border-radius: 0; transform: rotate(45deg); width: 12px; height: 12px; margin: -6px 0 0 -6px; }
+.gauges {
+  position: absolute; left: 16px; top: 86px; display: flex; flex-direction: column; gap: 8px;
+  background: rgba(27, 20, 17, 0.8); border: 1px solid var(--line); padding: 10px 14px 8px; min-width: 168px;
+}
+.gauge { display: flex; justify-content: space-between; gap: 18px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.gauge span { font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.gauge b { font-family: var(--display); font-weight: 400; font-size: 24px; line-height: 1; color: var(--paper); }
+.bumper { display: flex; flex-direction: column; gap: 5px; }
+.bumper span { font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.bar { height: 8px; background: rgba(236, 220, 182, 0.18); }
+.bar u { display: block; height: 100%; width: 0; background: var(--siren); }
+#toast {
+  position: absolute; left: 50%; top: 30%; transform: translateX(-50%);
+  font-family: var(--display); font-size: clamp(22px, 5vw, 34px); color: var(--paper);
+  text-shadow: 0 2px 0 rgba(0,0,0,0.55); text-align: center; width: max-content; max-width: calc(100% - 32px);
+  opacity: 0; transition: opacity 0.25s;
+}
+#toast.show { opacity: 1; }
+.pads { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 10px; justify-content: space-between; align-items: flex-end; }
+.pad {
+  pointer-events: auto; font-family: var(--body); font-size: 15px; color: var(--paper); cursor: pointer;
+  background: rgba(27, 20, 17, 0.8); border: 1px solid var(--line); padding: 14px 18px 11px; min-width: 76px;
+  touch-action: none;
+}
+.pad.steer { font-size: 22px; display: none; }
+.pad.dump { margin: 0 auto; border-color: var(--amber); color: var(--amber); }
+.pad.dump:disabled { opacity: 0.4; cursor: default; }
+@media (pointer: coarse) { .pad.steer { display: block; } .pad.dump { margin: 0; } }
+@media (max-width: 560px) {
+  .gauges { top: 78px; padding: 8px 10px 6px; min-width: 140px; }
+  .gauge b { font-size: 20px; }
+}
+#nogl { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="alarm"></div>
+
+<div id="hud" hidden>
+  <div class="track-wrap">
+    <div class="track-labels"><span>Police stop</span><span id="togo">0.7 mi to go</span><span>County line</span></div>
+    <div class="track" id="track"><i class="cop"></i><i class="cop"></i><i class="cop"></i><i class="me" id="meDot"></i></div>
+  </div>
+  <div class="gauges">
+    <div class="gauge"><span>Speed</span><b id="mph">0</b></div>
+    <div class="gauge"><span>Crates</span><b id="crates">0</b></div>
+    <div class="bumper"><span>On your bumper</span><div class="bar"><u id="meter"></u></div></div>
+  </div>
+  <div id="toast" role="status"></div>
+  <div class="pads">
+    <button class="pad steer" id="padL" type="button" aria-label="Steer left">&#9664;</button>
+    <button class="pad dump" id="padDump" type="button">Dump a crate</button>
+    <button class="pad steer" id="padR" type="button" aria-label="Steer right">&#9654;</button>
+  </div>
+</div>
+
+<section class="sheet" id="setup">
+  <p class="eyebrow">Getaway chase &middot; prototype</p>
+  <h1>Run for it</h1>
+  <p class="lede">A police stop, and you chose to run. Reach the county line, 0.7 miles on, before they box you in.</p>
+  <p class="keys">Steer with <kbd>&larr;</kbd> <kbd>&rarr;</kbd> or <kbd>A</kbd> <kbd>D</kbd>. <kbd>Space</kbd> dumps a crate: the car gets lighter, and a police car that hits the crate spins out.</p>
+
+  <fieldset>
+    <legend>Vehicle</legend>
+    <div class="seg" id="segVehicle"></div>
+  </fieldset>
+  <div>
+    <label class="label" for="cargo">Cargo aboard <b id="cargoOut"></b></label>
+    <input type="range" id="cargo" min="0" max="16" step="1">
+  </div>
+  <div>
+    <label class="label" for="heat">Heat <b id="heatOut"></b></label>
+    <input type="range" id="heat" min="0" max="100" step="1">
+  </div>
+  <fieldset>
+    <legend>City size</legend>
+    <div class="seg four" id="segTier"></div>
+  </fieldset>
+
+  <dl class="readout">
+    <dt>Your top speed, loaded</dt><dd id="roMe"></dd>
+    <dt>Police top speed</dt><dd id="roCop"></dd>
+    <dt>Cars on your tail</dt><dd id="roN"></dd>
+    <dt>Traffic</dt><dd id="roTraffic"></dd>
+  </dl>
+  <p class="hint" id="hint"></p>
+
+  <div class="actions"><button class="btn" id="go" type="button">Start the chase</button></div>
+  <p class="foot">The dice version of this moment is a 28% chance to escape.</p>
+</section>
+
+<section class="sheet" id="result" hidden>
+  <p class="eyebrow" id="resEyebrow"></p>
+  <h1 id="resTitle"></h1>
+  <p class="lede" id="resLede"></p>
+  <dl class="readout">
+    <dt>Time on the road</dt><dd id="resTime"></dd>
+    <dt>Crates kept</dt><dd id="resKept"></dd>
+    <dt>Dumped</dt><dd id="resDumped"></dd>
+    <dt>Smashed in crashes</dt><dd id="resSmashed"></dd>
+    <dt>Police cars wrecked</dt><dd id="resWrecked"></dd>
+  </dl>
+  <p class="label">What the turn engine would receive</p>
+  <pre id="resJson"></pre>
+  <div class="actions">
+    <button class="btn" id="again" type="button">Run it again</button>
+    <button class="btn ghost" id="change" type="button">Change the setup</button>
+  </div>
+</section>
+
+<div id="nogl" hidden><p>This prototype needs WebGL, which this browser has turned off or does not support.</p></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+'use strict';
+const $ = id => document.getElementById(id);
+const THREE = window.THREE;
+let renderer = null;
+try { if (THREE) renderer = new THREE.WebGLRenderer({ antialias: true }); } catch (e) { renderer = null; }
+if (!renderer) { $('nogl').hidden = false; $('setup').hidden = true; return; }
+
+const REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- game data (vehicle numbers mirror src/game/movement.ts) ---------- */
+const VEHICLES = {
+  workhorse:      { name: 'Workhorse',      note: 'Model T',    mult: 1.0, slots: 16 },
+  roadster:       { name: 'Roadster',       note: 'fast',       mult: 1.2, slots: 10 },
+  truck:          { name: 'Truck',          note: 'slow',       mult: 0.8, slots: 28 },
+  whiskey_runner: { name: 'Whiskey Runner', note: 'motorcycle', mult: 1.5, slots: 6 }
+};
+const TIERS = {
+  small:  { gap: 125, buildings: 0,  word: 'Light' },
+  medium: { gap: 82,  buildings: 8,  word: 'Steady' },
+  large:  { gap: 58,  buildings: 16, word: 'Busy' },
+  major:  { gap: 42,  buildings: 26, word: 'Heavy' }
+};
+const RUN = 1100;          // metres to the county line (about 0.7 mi)
+const ROAD_HALF = 5;       // two 5 m lanes
+const MPH = 2.237;
+
+const cfg = { vehicle: 'workhorse', heat: 45, cargo: 10, tier: 'medium' };
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+function rng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const topSpeed = (veh, cargo) => {
+  const v = VEHICLES[veh];
+  return 27 * Math.pow(v.mult, 0.6) * (1 - 0.16 * (cargo / v.slots) - 0.002 * cargo);
+};
+const copSpeed = heat => 23 + heat * 0.06;
+const copCount = heat => (heat < 35 ? 1 : heat < 70 ? 2 : 3);
+
+/* ---------- the road: s is distance travelled, lat is metres right of the centre line ---------- */
+const cx  = s => smooth(s / 120) * (16 * Math.sin(s / 95) + 8 * Math.sin(s / 43 + 1.3));
+const hy  = s => 3.2 * Math.sin(s / 140) + 1.4 * Math.sin(s / 57 + 0.6);
+const dcx = s => (cx(s + 1) - cx(s - 1)) / 2;
+const dhy = s => (hy(s + 1) - hy(s - 1)) / 2;
+const ddcx = s => (cx(s + 2) - 2 * cx(s) + cx(s - 2)) / 4;
+function ground(s, lat) {
+  const a = Math.abs(lat);
+  const t = smooth((a - 7) / 30);
+  const n = Math.sin(s * 0.021 + lat * 0.05) * 3 + Math.sin(s * 0.047 - lat * 0.031 + 2) * 2 + Math.sin(lat * 0.09 + s * 0.013) * 2.5;
+  const far = smooth((a - 60) / 90) * 16 * (0.65 + 0.35 * Math.sin(s * 0.011 + (lat > 0 ? 1 : 4)));
+  return hy(s) + t * n * 0.6 + far;
+}
+
+/* ---------- scene ---------- */
+const stage = $('stage');
+stage.appendChild(renderer.domElement);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const HORIZON = 0xe2a258;
+renderer.setClearColor(HORIZON);
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(HORIZON, 110, 640);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.5, 900);
+
+scene.add(new THREE.HemisphereLight(0xffdcaa, 0x3a2a26, 0.85));
+scene.add(new THREE.AmbientLight(0xffffff, 0.18));
+const sunLight = new THREE.DirectionalLight(0xffb469, 0.95);
+sunLight.position.set(-1, 0.55, -0.45);
+scene.add(sunLight);
+
+const BODY = new THREE.MeshLambertMaterial({ vertexColors: true });
+const GLOW = new THREE.MeshBasicMaterial({ vertexColors: true });
+const ROADMAT = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const DASHMAT = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+const SHADOWMAT = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
+const SHADOWGEO = new THREE.CircleGeometry(1, 14);
+
+/* Collects boxes and cylinders into one flat-shaded, vertex-coloured mesh. */
+class Builder {
+  constructor() { this.p = []; this.c = []; }
+  add(geo, color, x, y, z, rx, ry, rz) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0));
+    m.setPosition(x, y, z);
+    g.applyMatrix4(m);
+    const a = g.attributes.position.array;
+    const col = new THREE.Color(color);
+    for (let i = 0; i < a.length; i += 3) { this.p.push(a[i], a[i + 1], a[i + 2]); this.c.push(col.r, col.g, col.b); }
+    if (g !== geo) g.dispose();
+    geo.dispose();
+    return this;
+  }
+  box(w, h, d, color, x, y, z, ry) { return this.add(new THREE.BoxGeometry(w, h, d), color, x, y, z, 0, ry || 0, 0); }
+  wheel(x, y, z, r, w) { r = r || 0.45; return this.add(new THREE.CylinderGeometry(r, r, w || 0.24, 10), 0x171311, x, y, z, 0, 0, Math.PI / 2); }
+  quad(a, b, c, d, col1, col2) { // a,b near (left,right); c,d far (left,right); faces up
+    this.p.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z, a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
+    col2 = col2 || col1;
+    for (let i = 0; i < 3; i++) this.c.push(col1.r, col1.g, col1.b);
+    for (let i = 0; i < 3; i++) this.c.push(col2.r, col2.g, col2.b);
+    return this;
+  }
+  get empty() { return this.p.length === 0; }
+  mesh(material) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, material);
+  }
+}
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+const onRoad = (s, lat, up) => V3(cx(s) + lat, hy(s) + (up || 0), -s);
+
+/* ---------- sky ---------- */
+const sky = (function () {
+  const g = new THREE.SphereGeometry(700, 24, 16);
+  const pos = g.attributes.position, cols = [];
+  const cH = new THREE.Color(HORIZON), cM = new THREE.Color(0x8d4a48), cT = new THREE.Color(0x2a1c31), tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getY(i) / 700;
+    if (t <= 0.01) tmp.copy(cH);
+    else if (t < 0.2) tmp.copy(cH).lerp(cM, smooth((t - 0.01) / 0.19));
+    else tmp.copy(cM).lerp(cT, smooth((t - 0.2) / 0.45));
+    cols.push(tmp.r, tmp.g, tmp.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  m.frustumCulled = false; m.renderOrder = -2;
+  scene.add(m);
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 24), new THREE.MeshBasicMaterial({ color: 0xffe6ad, fog: false, depthWrite: false }));
+  sun.frustumCulled = false; sun.renderOrder = -1;
+  scene.add(sun);
+  return { dome: m, sun: sun };
+})();
+
+/* ---------- static world: terrain, road, trees, poles, barns, sign ---------- */
+const obstacles = [];   // things that stop a car: { s, lat, r }
+(function buildWorld() {
+  const R = rng(1920);
+  const LATS = [-230, -150, -95, -62, -40, -26, -16, -10, -6.5, 6.5, 10, 16, 26, 40, 62, 95, 150, 230];
+  const S0 = -90, S1 = RUN + 440, STEP = 5;
+  const rows = Math.ceil((S1 - S0) / STEP);
+  const grid = [];
+  for (let r = 0; r <= rows; r++) {
+    const row = [];
+    for (let c = 0; c < LATS.length; c++) {
+      const lat = LATS[c], a = Math.abs(lat);
+      const ss = S0 + r * STEP + (a > 8 ? (R() - 0.5) * 3 : 0);
+      const ll = lat + (a > 12 ? (R() - 0.5) * a * 0.12 : 0);
+      row.push(V3(cx(ss) + ll, ground(ss, ll) + (a > 12 ? (R() - 0.5) * 1.3 : 0), -ss));
+    }
+    grid.push(row);
+  }
+  const FIELDS = [0xb5893a, 0x9c7c3c, 0x6d6a34, 0x566030, 0x6c4b33, 0xa88438].map(h => new THREE.Color(h));
+  const VERGE = new THREE.Color(0x7e6b3b), HILL = new THREE.Color(0x5f4c46);
+  const land = new Builder();
+  const shade = (c, amt) => c.clone().offsetHSL(0, 0, (R() - 0.5) * amt);
+  for (let r = 0; r < rows; r++) {
+    const s = S0 + r * STEP;
+    for (let c = 0; c < LATS.length - 1; c++) {
+      const mid = Math.abs((LATS[c] + LATS[c + 1]) / 2);
+      let base;
+      if (mid < 11) base = VERGE;
+      else if (mid > 120) base = HILL;
+      else base = FIELDS[(((Math.floor(s / 70) * 7 + c * 13) % FIELDS.length) + FIELDS.length) % FIELDS.length];
+      land.quad(grid[r][c], grid[r][c + 1], grid[r + 1][c], grid[r + 1][c + 1], shade(base, 0.06), shade(base, 0.06));
+    }
+  }
+  scene.add(land.mesh(BODY));
+
+  const road = new Builder(), dash = new Builder();
+  const RA = new THREE.Color(0x4f4239), RB = new THREE.Color(0x574a40), DC = new THREE.Color(0xe6d3a3);
+  for (let s = S0, i = 0; s < S1; s += 4, i++) {
+    road.quad(onRoad(s, -ROAD_HALF, 0.05), onRoad(s, ROAD_HALF, 0.05), onRoad(s + 4, -ROAD_HALF, 0.05), onRoad(s + 4, ROAD_HALF, 0.05), i % 2 ? RA : RB);
+    if (i % 3 === 0) dash.quad(onRoad(s, -0.13, 0.08), onRoad(s, 0.13, 0.08), onRoad(s + 4, -0.13, 0.08), onRoad(s + 4, 0.13, 0.08), DC);
+  }
+  scene.add(road.mesh(ROADMAT));
+  scene.add(dash.mesh(DASHMAT));
+
+  /* trees */
+  const N = 320, dummy = new THREE.Object3D(), tint = new THREE.Color();
+  const flat = g => { const n = g.toNonIndexed(); n.computeVertexNormals(); return n; };
+  const coneG = flat(new THREE.ConeGeometry(1.8, 5.4, 6)); coneG.translate(0, 4.3, 0);
+  const trunkG = flat(new THREE.CylinderGeometry(0.22, 0.32, 1.9, 5)); trunkG.translate(0, 0.95, 0);
+  const cones = new THREE.InstancedMesh(coneG, new THREE.MeshLambertMaterial({ color: 0xffffff }), N);
+  const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: 0x4a3526 }), N);
+  const GREENS = [0x3f5230, 0x4c5a2c, 0x35482f, 0x5d6030, 0x7a6a2e];
+  for (let i = 0; i < N; i++) {
+    const s = -60 + R() * (RUN + 400);
+    const side = R() < 0.5 ? -1 : 1;
+    let lat = side * (9 + R() * R() * 115);
+    if (s < 430 && Math.abs(lat) < 30) lat = side * (30 + R() * 60);   // keep the town end clear for buildings
+    const k = 0.8 + R() * 0.9;
+    dummy.position.set(cx(s) + lat, ground(s, lat) - 0.3, -s);
+    dummy.rotation.set(0, R() * 6.28, 0);
+    dummy.scale.set(k, k * (0.85 + R() * 0.4), k);
+    dummy.updateMatrix();
+    cones.setMatrixAt(i, dummy.matrix); trunks.setMatrixAt(i, dummy.matrix);
+    cones.setColorAt(i, tint.setHex(GREENS[(R() * GREENS.length) | 0]));
+    if (Math.abs(lat) < 11.5) obstacles.push({ s: s, lat: lat, r: 0.6 });
+  }
+  cones.frustumCulled = false; trunks.frustumCulled = false;
+  scene.add(cones, trunks);
+
+  /* telegraph poles (right), fence posts (left), barns, county line sign */
+  const props = new Builder();
+  for (let s = 24; s < RUN + 380; s += 48) {
+    const p = onRoad(s, 7.6);
+    props.add(new THREE.CylinderGeometry(0.13, 0.18, 7.6, 5), 0x3d2c22, p.x, p.y + 3.8, p.z);
+    props.box(1.9, 0.14, 0.14, 0x3d2c22, p.x, p.y + 6.9, p.z);
+    obstacles.push({ s: s, lat: 7.6, r: 0.35 });
+  }
+  for (let s = 430; s < RUN + 380; s += 8) {
+    const p = onRoad(s, -7.3);
+    props.box(0.14, 1.0, 0.14, 0x4a382b, p.x, p.y + 0.5, p.z);
+  }
+  for (let i = 0; i < 9; i++) {
+    const s = 470 + i * 95 + R() * 40, side = i % 2 ? 1 : -1, lat = side * (30 + R() * 38);
+    const x = cx(s) + lat, y = ground(s, lat), z = -s, ry = R() * 1.2;
+    props.box(8, 5, 11, 0x7a3226, x, y + 2.2, z, ry);
+    props.add(new THREE.ConeGeometry(7.6, 3.4, 4), 0x2f2622, x, y + 6.4, z, 0, ry + Math.PI / 4, 0);
+    if (i % 3 === 0) props.add(new THREE.CylinderGeometry(1.6, 1.6, 9, 7), 0x8a7f6a, x + 7 * Math.cos(ry), y + 4, z - 7 * Math.sin(ry));
+  }
+  const yawEnd = -Math.atan(dcx(RUN));
+  for (const side of [-1, 1]) {
+    const p = onRoad(RUN, side * 6.9);
+    props.box(0.4, 7, 0.4, 0x2f2622, p.x, p.y + 3.5, p.z);
+  }
+  scene.add(props.mesh(BODY));
+
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 160;
+  const tex = new THREE.CanvasTexture(cv);
+  const paint = () => {
+    const g = cv.getContext('2d');
+    g.fillStyle = '#ecdcb6'; g.fillRect(0, 0, 1024, 160);
+    g.strokeStyle = '#1b1411'; g.lineWidth = 8; g.strokeRect(10, 10, 1004, 140);
+    g.fillStyle = '#1b1411'; g.font = '104px Limelight, Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('COUNTY LINE', 512, 88);
+    tex.needsUpdate = true;
+  };
+  paint();
+  if (document.fonts && document.fonts.load) document.fonts.load('104px Limelight').then(paint, function () {});
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(13.8, 2.15), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+  const sp = onRoad(RUN, 0, 6.2);
+  sign.position.copy(sp); sign.rotation.y = yawEnd;
+  scene.add(sign);
+})();
+
+/* ---------- cars ---------- */
+const DARK = 0x1c1816, BRASS = 0xb08d3c, GLASS = 0x2b2a2c, WOOD = 0x6e4f33, SKIN = 0xc99b78;
+function finishCar(b, glow, halfLen, halfWid) {
+  const g = new THREE.Group();
+  g.add(b.mesh(BODY));
+  if (!glow.empty) g.add(glow.mesh(GLOW));
+  const sh = new THREE.Mesh(SHADOWGEO, SHADOWMAT);
+  sh.rotation.x = -Math.PI / 2; sh.position.y = 0.05; sh.scale.set(halfWid * 1.45, halfLen * 1.15, 1);
+  g.add(sh);
+  return g;
+}
+function buildSedan(color, police) {
+  const b = new Builder(), gl = new Builder();
+  b.box(1.5, 0.22, 3.7, DARK, 0, 0.6, 0)
+   .box(0.95, 0.55, 1.15, color, 0, 1.0, -1.15)
+   .box(0.95, 0.65, 0.08, BRASS, 0, 1.02, -1.76)
+   .box(1.5, 0.65, 1.7, color, 0, 1.03, 0.35)
+   .box(1.4, 0.5, 1.6, GLASS, 0, 1.6, 0.35)
+   .box(1.6, 0.1, 1.8, DARK, 0, 1.9, 0.35)
+   .box(1.3, 0.45, 0.5, color, 0, 0.95, 1.5)
+   .box(0.32, 0.08, 1.0, DARK, -0.86, 0.94, -1.15).box(0.32, 0.08, 1.0, DARK, 0.86, 0.94, -1.15)
+   .wheel(-0.86, 0.45, -1.15).wheel(0.86, 0.45, -1.15).wheel(-0.86, 0.45, 1.2).wheel(0.86, 0.45, 1.2);
+  if (police) b.box(0.05, 0.5, 1.1, 0xe9e2cf, -0.76, 1.05, 0.3).box(0.05, 0.5, 1.1, 0xe9e2cf, 0.76, 1.05, 0.3);
+  gl.box(0.2, 0.2, 0.1, 0xffe9a8, -0.62, 1.05, -1.72).box(0.2, 0.2, 0.1, 0xffe9a8, 0.62, 1.05, -1.72)
+    .box(0.16, 0.12, 0.06, 0xc4321f, -0.55, 0.95, 1.77).box(0.16, 0.12, 0.06, 0xc4321f, 0.55, 0.95, 1.77);
+  const g = finishCar(b, gl, 1.9, 0.85);
+  let lamp = null;
+  if (police) {
+    lamp = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.26, 0.3), new THREE.MeshBasicMaterial({ color: 0xff3b2a }));
+    lamp.position.set(0, 2.08, 0.1);
+    g.add(lamp);
+  }
+  return { group: g, lamp: lamp };
+}
+function buildPlayer(type) {
+  const b = new Builder(), gl = new Builder();
+  let slots = [], halfLen = 1.9, halfWid = 0.85, lean = -0.05;
+  if (type === 'workhorse') {
+    const C = 0x38513f;
+    b.box(1.5, 0.22, 3.7, DARK, 0, 0.6, 0)
+     .box(0.95, 0.55, 1.15, C, 0, 1.0, -1.15).box(0.95, 0.65, 0.08, BRASS, 0, 1.02, -1.76)
+     .box(1.5, 0.65, 1.0, C, 0, 1.03, -0.1).box(1.4, 0.5, 0.9, GLASS, 0, 1.6, -0.1).box(1.6, 0.1, 1.15, DARK, 0, 1.9, -0.1)
+     .box(1.6, 0.12, 1.5, WOOD, 0, 0.78, 1.15)
+     .box(0.08, 0.35, 1.5, WOOD, -0.78, 1.0, 1.15).box(0.08, 0.35, 1.5, WOOD, 0.78, 1.0, 1.15).box(1.6, 0.35, 0.08, WOOD, 0, 1.0, 1.9)
+     .box(0.32, 0.08, 1.0, DARK, -0.86, 0.94, -1.15).box(0.32, 0.08, 1.0, DARK, 0.86, 0.94, -1.15)
+     .wheel(-0.86, 0.45, -1.15).wheel(0.86, 0.45, -1.15).wheel(-0.86, 0.45, 1.2).wheel(0.86, 0.45, 1.2);
+    gl.box(0.2, 0.2, 0.1, 0xffe9a8, -0.62, 1.05, -1.72).box(0.2, 0.2, 0.1, 0xffe9a8, 0.62, 1.05, -1.72)
+      .box(0.16, 0.12, 0.06, 0xe0452c, -0.6, 0.72, 1.95).box(0.16, 0.12, 0.06, 0xe0452c, 0.6, 0.72, 1.95);
+    for (const y of [1.1, 1.62]) for (const z of [0.8, 1.45]) for (const x of [-0.36, 0.36]) slots.push([x, y, z]);
+  } else if (type === 'roadster') {
+    const C = 0x9a3324;
+    b.box(1.5, 0.2, 3.9, DARK, 0, 0.52, 0)
+     .box(1.0, 0.5, 1.8, C, 0, 0.87, -0.95).box(1.0, 0.6, 0.08, BRASS, 0, 0.9, -1.88)
+     .box(1.45, 0.5, 1.1, C, 0, 0.87, 0.45).box(1.3, 0.4, 0.06, GLASS, 0, 1.3, -0.08)
+     .box(1.1, 0.35, 0.3, 0x3a2a20, 0, 1.2, 0.9).box(1.2, 0.45, 0.9, C, 0, 0.85, 1.42)
+     .box(0.4, 0.45, 0.3, 0x2b2420, -0.3, 1.35, 0.55).box(0.26, 0.26, 0.26, SKIN, -0.3, 1.72, 0.55).box(0.38, 0.08, 0.38, DARK, -0.3, 1.88, 0.55)
+     .box(0.32, 0.08, 1.0, DARK, -0.86, 0.94, -1.25).box(0.32, 0.08, 1.0, DARK, 0.86, 0.94, -1.25)
+     .wheel(-0.86, 0.45, -1.25).wheel(0.86, 0.45, -1.25).wheel(-0.86, 0.45, 1.3).wheel(0.86, 0.45, 1.3);
+    gl.box(0.2, 0.2, 0.1, 0xffe9a8, -0.62, 0.95, -1.85).box(0.2, 0.2, 0.1, 0xffe9a8, 0.62, 0.95, -1.85)
+      .box(0.16, 0.12, 0.06, 0xe0452c, -0.5, 0.85, 1.9).box(0.16, 0.12, 0.06, 0xe0452c, 0.5, 0.85, 1.9);
+    for (const z of [1.2, 1.66]) for (const x of [-0.3, 0.3]) slots.push([x, 1.32, z]);
+    halfLen = 2.0;
+  } else if (type === 'truck') {
+    const C = 0x3f5266;
+    b.box(1.9, 0.25, 5.6, DARK, 0, 0.7, 0)
+     .box(1.2, 0.7, 1.2, C, 0, 1.2, -2.1).box(1.2, 0.8, 0.08, BRASS, 0, 1.22, -2.74)
+     .box(1.8, 0.8, 1.1, C, 0, 1.25, -1.0).box(1.7, 0.6, 1.0, GLASS, 0, 1.95, -1.0).box(1.9, 0.12, 1.25, DARK, 0, 2.3, -1.0)
+     .box(2.0, 0.15, 3.3, WOOD, 0, 0.95, 1.1)
+     .box(0.08, 0.7, 3.3, WOOD, -0.98, 1.35, 1.1).box(0.08, 0.7, 3.3, WOOD, 0.98, 1.35, 1.1).box(2.0, 0.7, 0.08, WOOD, 0, 1.35, -0.52)
+     .wheel(-1.0, 0.52, -2.0, 0.52, 0.28).wheel(1.0, 0.52, -2.0, 0.52, 0.28).wheel(-1.0, 0.52, 1.5, 0.52, 0.42).wheel(1.0, 0.52, 1.5, 0.52, 0.42);
+    gl.box(0.22, 0.22, 0.1, 0xffe9a8, -0.75, 1.25, -2.72).box(0.22, 0.22, 0.1, 0xffe9a8, 0.75, 1.25, -2.72)
+      .box(0.18, 0.14, 0.06, 0xe0452c, -0.8, 0.85, 2.78).box(0.18, 0.14, 0.06, 0xe0452c, 0.8, 0.85, 2.78);
+    for (const z of [-0.1, 0.62, 1.34, 2.06]) for (const x of [-0.6, 0, 0.6]) slots.push([x, 1.3, z]);
+    halfLen = 2.9; halfWid = 1.0;
+  } else {
+    const C = 0x8a6426;
+    b.wheel(0, 0.45, -0.85, 0.45, 0.16).wheel(0, 0.45, 0.8, 0.45, 0.16)
+     .box(0.2, 0.3, 1.5, DARK, 0, 0.7, 0).box(0.32, 0.28, 0.6, C, 0, 0.98, -0.2).box(0.8, 0.06, 0.06, DARK, 0, 1.22, -0.6)
+     .box(0.42, 0.6, 0.32, 0x3a2e26, 0, 1.45, 0.2).box(0.26, 0.26, 0.26, SKIN, 0, 1.9, 0.15).box(0.34, 0.1, 0.38, 0x5a3d25, 0, 2.06, 0.13)
+     .box(0.7, 0.4, 1.3, C, 0.78, 0.7, 0.1).box(0.7, 0.06, 0.4, DARK, 0.78, 0.93, -0.6)
+     .wheel(1.2, 0.4, 0.25, 0.4, 0.16);
+    gl.box(0.18, 0.18, 0.1, 0xffe9a8, 0, 1.05, -0.95).box(0.12, 0.1, 0.06, 0xe0452c, 0, 0.8, 0.98);
+    slots = [[0.78, 1.14, -0.05], [0.78, 1.14, 0.5], [0, 1.08, 0.75]];
+    halfLen = 1.2; halfWid = 0.55; lean = 0.22;
+  }
+  const g = finishCar(b, gl, halfLen, type === 'whiskey_runner' ? 1.0 : halfWid);
+  const crates = slots.map(p => {
+    const cb = new Builder();
+    cb.box(0.5, 0.5, 0.5, 0xb0803f, 0, 0, 0).box(0.52, 0.1, 0.52, 0x7d5527, 0, 0.12, 0);
+    const m = cb.mesh(BODY); m.position.set(p[0], p[1], p[2]); g.add(m); return m;
+  });
+  return { group: g, crates: crates, halfLen: halfLen, halfWid: halfWid, lean: lean };
+}
+function place(g, s, lat, yawExtra, roll, y, flip) {
+  g.position.set(cx(s) + lat, (y === undefined ? hy(s) : y) + 0.06, -s);
+  g.rotation.set(Math.atan(dhy(s)) * (flip ? -1 : 1), -Math.atan(dcx(s)) + (yawExtra || 0), roll || 0, 'YXZ');
+}
+
+/* ---------- run state ---------- */
+let mode = 'setup';            // setup | run | over
+let player = null;             // built car
+const P = { s: 0, lat: 2.5, v: 0, latVel: 0, steer: 0, cargo: 0, start: 0, invuln: 0, dumpCd: 0, smashed: 0, dumped: 0, wrecked: 0, t: 0 };
+let cops = [], traffic = [], dropped = [];
+let runGroup = new THREE.Group(); scene.add(runGroup);
+let meter = 0, shake = 0, camLat = 2.5, seed = 1, copTop = 26, escaped = false, overT = 0, clock = 0;
+const keys = { left: false, right: false, brake: false };
+const TRAFFIC_COLORS = [0x52604e, 0x6e3d2f, 0x3f4a5a, 0x7c6b4a, 0x2e2b2b, 0x8a7a5c, 0x5a4636];
+
+function disposeGroup(g) {
+  g.traverse(o => { if (o.geometry && o.geometry !== SHADOWGEO) o.geometry.dispose(); if (o.material && o.material.map) o.material.map.dispose(); });
+  if (g.parent) g.parent.remove(g);
+}
+function syncCrates() {
+  const n = player.crates.length, slots = VEHICLES[cfg.vehicle].slots;
+  const show = P.cargo > 0 ? Math.max(1, Math.round(P.cargo / slots * n)) : 0;
+  player.crates.forEach((m, i) => { m.visible = i < show; });
+  $('crates').textContent = P.cargo;
+  $('padDump').disabled = P.cargo <= 0;
+}
+function buildPlayerCar() {
+  if (player) disposeGroup(player.group);
+  player = buildPlayer(cfg.vehicle);
+  scene.add(player.group);
+}
+function buildRun(preview) {
+  disposeGroup(runGroup);
+  runGroup = new THREE.Group(); scene.add(runGroup);
+  cops = []; traffic = []; dropped = [];
+  const R = rng(seed), tier = TIERS[cfg.tier];
+  const n = copCount(cfg.heat);
+  for (let i = 0; i < n; i++) {
+    const car = buildSedan(0x17161b, true);
+    runGroup.add(car.group);
+    cops.push({ group: car.group, lamp: car.lamp, s: preview ? P.s - 9 - i * 7.5 : -48 - i * 30, lat: i % 2 ? -2.5 : 2.5,
+      v: preview ? 0 : 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: [0, -2.4, 2.4][i] });
+  }
+  /* town buildings near the stop, more of them in bigger cities */
+  if (tier.buildings) {
+    const b = new Builder(), gl = new Builder();
+    const BRICK = [0x6e3b2c, 0x7b5a43, 0x5d4a45, 0x8a6a4c, 0x4c3a36];
+    for (let i = 0; i < tier.buildings; i++) {
+      const side = i % 2 ? 1 : -1, s = 4 + Math.floor(i / 2) * 15 + R() * 4;
+      const w = 7 + R() * 3, d = 9 + R() * 4, h = 6 + R() * (cfg.tier === 'major' ? 13 : cfg.tier === 'large' ? 9 : 5);
+      const lat = side * (12.6 + w / 2 + R() * 2.5), x = cx(s) + lat, y = hy(s) - 1, z = -s;
+      b.box(w, h, d, BRICK[(R() * BRICK.length) | 0], x, y + h / 2, z).box(w + 0.5, 0.4, d + 0.5, 0x2c2421, x, y + h, z);
+      for (let fy = 2.6; fy < h - 1.2; fy += 2.6) for (let k = -1; k <= 1; k++) {
+        if (R() < 0.55) gl.box(0.08, 1.1, 0.8, 0xf3c56c, x - side * (w / 2 + 0.03), y + fy, z + k * (d / 3.4));
+      }
+    }
+    runGroup.add(b.mesh(BODY));
+    if (!gl.empty) runGroup.add(gl.mesh(GLOW));
+  }
+  if (preview) return;
+  const addCar = (s, lat, v) => {
+    const car = buildSedan(TRAFFIC_COLORS[(R() * TRAFFIC_COLORS.length) | 0], false);
+    runGroup.add(car.group);
+    traffic.push({ group: car.group, s: s, lat: lat, v: v, dir: v < 0 ? -1 : 1, wreck: false, vLat: 0, spin: 0, spinV: 0 });
+  };
+  for (let s = 170 + R() * 60; s < RUN - 60; s += tier.gap * 1.7 * (0.75 + R() * 0.8)) addCar(s, 2.5 + (R() - 0.5) * 0.8, 10 + R() * 3);
+  for (let s = 240 + R() * 60; s < RUN * 1.55; s += tier.gap * (0.7 + R() * 0.9)) addCar(s, -2.5 + (R() - 0.5) * 0.8, -(12 + R() * 3));
+}
+
+let toastTimer = 0;
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1500);
+}
+
+function startRun() {
+  seed = (Date.now() % 100000) + 1;
+  mode = 'run';
+  Object.assign(P, { s: 0, lat: 2.5, v: 14, latVel: 0, steer: 0, cargo: cfg.cargo, start: cfg.cargo, invuln: 0, dumpCd: 0, smashed: 0, dumped: 0, wrecked: 0, t: 0 });
+  meter = 0; shake = 0; camLat = 2.5; escaped = false; overT = 0; copTop = copSpeed(cfg.heat); milestone = false;
+  keys.left = keys.right = keys.brake = false;
+  buildRun(false);
+  syncCrates();
+  camera.clearViewOffset();
+  $('setup').hidden = true; $('result').hidden = true; $('hud').hidden = false;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  toast('Go');
+}
+function showSetup() {
+  mode = 'setup';
+  Object.assign(P, { s: 30, lat: 2.5, v: 0, latVel: 0, steer: 0, cargo: cfg.cargo });
+  meter = 0;
+  buildRun(true);
+  syncCrates();
+  $('result').hidden = true; $('hud').hidden = true; $('setup').hidden = false;
+  $('alarm').style.opacity = 0;
+  resize();
+}
+function finish(won) {
+  if (mode !== 'run') return;
+  mode = 'over'; escaped = won; overT = 0;
+  toast(won ? 'County line' : 'Pinched');
+  const kept = won ? P.cargo : 0;
+  $('resEyebrow').textContent = won ? 'They stop at the county line' : 'Boxed in after ' + Math.round(P.s) + ' m';
+  $('resTitle').textContent = won ? 'Clean getaway' : 'Pinched';
+  $('resTitle').className = won ? '' : 'lost';
+  $('resLede').textContent = won
+    ? (kept === P.start ? 'You made it out with the full load.' : kept > 0 ? 'You made it out with ' + kept + ' of ' + P.start + ' crates.' : 'You made it out, with an empty car.')
+    : 'The load is seized. In the game this is where the jail term starts.';
+  $('resTime').textContent = P.t.toFixed(1) + ' s';
+  $('resKept').textContent = kept + ' of ' + P.start;
+  $('resDumped').textContent = P.dumped;
+  $('resSmashed').textContent = P.smashed;
+  $('resWrecked').textContent = P.wrecked;
+  $('resJson').textContent = JSON.stringify({
+    type: 'police_resolve', choice: 'run',
+    chase: { seed: seed, escaped: won, cargoKept: kept, cargoDumped: P.dumped, cargoSmashed: P.smashed, seconds: +P.t.toFixed(1) }
+  }, null, 2);
+}
+
+function dump() {
+  if (mode !== 'run' || P.cargo <= 0 || P.dumpCd > 0) return;
+  P.cargo--; P.dumped++; P.dumpCd = 0.45;
+  syncCrates();
+  const cb = new Builder();
+  cb.box(0.6, 0.6, 0.6, 0xb0803f, 0, 0.3, 0).box(0.62, 0.12, 0.62, 0x7d5527, 0, 0.42, 0);
+  const m = cb.mesh(BODY); runGroup.add(m);
+  dropped.push({ mesh: m, s: P.s - player.halfLen - 0.6, lat: P.lat, v: P.v * 0.55, rot: 0 });
+}
+function crash(what) {
+  if (P.invuln > 0) return;
+  P.invuln = 1; P.v *= 0.35; shake = 1;
+  if (P.cargo > 0) { P.cargo--; P.smashed++; syncCrates(); toast(what + ' A crate smashed.'); }
+  else toast(what);
+}
+
+let milestone = false;
+function update(dt) {
+  P.t += dt; P.invuln -= dt; P.dumpCd -= dt;
+  /* player */
+  const want = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  P.steer += clamp(want - P.steer, -dt * 7, dt * 7);
+  const off = Math.abs(P.lat) > ROAD_HALF + 0.4;
+  const vm = topSpeed(cfg.vehicle, P.cargo) * (off ? 0.55 : 1) * (keys.brake ? 0.45 : 1);
+  P.v += (vm - P.v) * (P.v < vm ? 0.6 : 1.8) * dt;
+  P.latVel += (P.steer * 24 * Math.min(1, P.v / 10) - ddcx(P.s) * P.v * P.v * 1.8 - P.latVel * 3.2) * dt;
+  P.lat += P.latVel * dt;
+  if (Math.abs(P.lat) > 11) { P.lat = 11 * Math.sign(P.lat); P.latVel = 0; }
+  P.s += P.v * dt;
+  for (const o of obstacles) {
+    if (Math.abs(o.s - P.s) < 1.3 && Math.abs(o.lat - P.lat) < o.r + player.halfWid) {
+      if (P.invuln <= 0) { P.latVel = -Math.sign(P.lat) * 5; crash(o.r < 0.5 ? 'Hit a pole.' : 'Hit a tree.'); P.v *= 0.5; }
+    }
+  }
+  if (!milestone && P.s > RUN - 220) { milestone = true; toast('County line ahead'); }
+
+  /* traffic */
+  const LEN = player.halfLen + 1.9, WID = player.halfWid + 0.8;
+  for (const t of traffic) {
+    t.s += t.v * dt;
+    if (t.wreck) { t.lat += t.vLat * dt; t.vLat *= (1 - 1.5 * dt); t.v *= (1 - 1.2 * dt); t.spin += t.spinV * dt; t.spinV *= (1 - 1.2 * dt); }
+    else if (Math.abs(t.s - P.s) < LEN && Math.abs(t.lat - P.lat) < WID && P.invuln <= 0) {
+      t.wreck = true; t.vLat = (t.lat >= P.lat ? 1 : -1) * 7; t.spinV = 6; t.v *= 0.3;
+      crash(t.dir < 0 ? 'Head-on.' : 'Rear-ended a car.');
+    }
+  }
+
+  /* dropped crates */
+  for (const d of dropped) { d.v = Math.max(0, d.v - 26 * dt); d.s += d.v * dt; if (d.v > 0) d.rot += dt * 9; }
+
+  /* police */
+  let near = false;
+  for (const c of cops) {
+    c.bump -= dt;
+    const gap = P.s - c.s;
+    if (c.stun > 0) {
+      c.stun -= dt; c.v = Math.max(2, c.v - 26 * dt); c.spin += dt * 10;
+      c.lat = clamp(c.lat + c.slide * dt, -9, 9); c.slide *= (1 - 2 * dt);
+      if (c.stun <= 0) c.spin = 0;
+    } else {
+      let target = copTop;
+      if (gap > 70) target = Math.max(copTop, P.v + 6);
+      if (gap < 0.5) target = Math.min(target, P.v);
+      c.v += clamp(target - c.v, -16 * dt, 6 * dt);
+      let wantLat = gap < 30 ? P.lat + c.slot : c.lat;
+      for (const t of traffic) {
+        const d = t.s - c.s;
+        if (!t.wreck && d > 0 && d < 18 && Math.abs(t.lat - c.lat) < 2.1) { wantLat = t.lat > 0 ? -2.5 : 2.5; break; }
+      }
+      wantLat = clamp(wantLat, -4.4, 4.4);
+      c.lat += clamp(wantLat - c.lat, -5.5 * dt, 5.5 * dt);
+    }
+    c.s += c.v * dt;
+    if (c.stun <= 0) {
+      const ds = P.s - c.s, dl = c.lat - P.lat;
+      if (Math.abs(ds) < LEN && Math.abs(dl) < WID) {
+        if (ds > LEN * 0.55) {
+          c.s = P.s - LEN; c.v = Math.min(c.v, P.v);
+          if (c.bump <= 0) { c.bump = 1; meter += 0.1; P.v += 1.2; shake = Math.max(shake, 0.4); toast('Rammed'); }
+        } else {
+          const sg = dl >= 0 ? 1 : -1;
+          c.lat = P.lat + sg * WID; P.latVel -= sg * 16 * dt;
+        }
+      }
+      if (Math.abs(ds) < 5.5 && Math.abs(dl) < 2.6) near = true;
+      for (const t of traffic) {
+        if (!t.wreck && Math.abs(t.s - c.s) < 3.7 && Math.abs(t.lat - c.lat) < 1.6) {
+          t.wreck = true; t.vLat = (t.lat >= c.lat ? 1 : -1) * 6; t.spinV = 5; t.v *= 0.3;
+          c.stun = 3; c.slide = -t.vLat * 0.6; P.wrecked++; toast('A police car hit traffic');
+        }
+      }
+      for (const d of dropped) {
+        if (!d.hit && Math.abs(d.s - c.s) < 2.6 && Math.abs(d.lat - c.lat) < 1.5) {
+          d.hit = true; d.mesh.visible = false;
+          c.stun = 3; c.slide = (c.lat >= 0 ? -1 : 1) * 3; P.wrecked++; toast('A police car spun out');
+        }
+      }
+    }
+  }
+  for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) {
+    const a = cops[i], b = cops[j];
+    if (Math.abs(a.s - b.s) < 4 && Math.abs(a.lat - b.lat) < 1.8) {
+      const back = a.s < b.s ? a : b, front = back === a ? b : a;
+      back.s = front.s - 4; back.v = Math.min(back.v, front.v);
+    }
+  }
+  meter = clamp(meter + (near ? dt / 3.6 * (P.v < 7 ? 2 : 1) : -dt / 3), 0, 1);
+
+  if (meter >= 1) finish(false);
+  else if (P.s >= RUN) finish(true);
+}
+function updateOver(dt) {
+  overT += dt;
+  if (escaped) {
+    P.s += P.v * dt;
+    P.v = Math.max(0, P.v - (P.s > RUN + 110 ? 14 : 0) * dt);
+    P.lat += (2.5 - P.lat) * dt; P.latVel = 0; P.steer = 0;
+  } else { P.v = Math.max(0, P.v - 22 * dt); P.s += P.v * dt; P.steer = 0; }
+  for (const c of cops) {
+    const stop = escaped ? c.s > RUN - 50 : true;
+    c.v = Math.max(0, c.v - (stop ? 20 : 0) * dt);
+    c.s = Math.min(c.s + c.v * dt, escaped ? RUN - 8 : P.s + 1);
+    c.spin = 0;
+  }
+  for (const t of traffic) t.s += t.v * dt;
+  if (overT > 1.3 && $('result').hidden) { $('result').hidden = false; $('hud').hidden = true; $('again').focus(); }
+}
+
+/* ---------- drawing ---------- */
+const copDots = Array.prototype.slice.call(document.querySelectorAll('#track .cop'));
+function draw(dt) {
+  const py = ground(P.s, P.lat);
+  place(player.group, P.s, P.lat, -Math.atan(P.v > 1 ? P.latVel / Math.max(P.v, 8) : 0), P.steer * player.lean, py);
+  const blink = ((clock * 6) | 0) % 2;
+  cops.forEach((c, i) => {
+    place(c.group, c.s, c.lat, c.spin);
+    c.lamp.material.color.setHex((blink + i) % 2 ? 0xff3b2a : 0x5a1410);
+    c.group.visible = c.s > P.s - 90;
+  });
+  for (const t of traffic) {
+    const rel = t.s - P.s;
+    t.group.visible = rel > -50 && rel < 660;
+    if (t.group.visible) place(t.group, t.s, t.lat, (t.dir < 0 ? Math.PI : 0) + t.spin, 0, undefined, t.dir < 0);
+  }
+  for (const d of dropped) {
+    if (!d.mesh.visible) continue;
+    d.mesh.position.set(cx(d.s) + d.lat, hy(d.s) + 0.06, -d.s);
+    d.mesh.rotation.set(d.rot, d.rot * 0.7, 0);
+    if (P.s - d.s > 140) d.mesh.visible = false;
+  }
+
+  if (mode === 'setup') {
+    const a = 3.85 + (REDUCED ? 0 : Math.sin(clock * 0.25) * 0.35);
+    const c = onRoad(P.s, P.lat, 1);
+    camera.position.set(c.x + Math.sin(a) * 8.2, c.y + 2.4, c.z + Math.cos(a) * 8.2);
+    camera.fov = 52; camera.updateProjectionMatrix();
+    camera.lookAt(c.x, c.y + 0.2, c.z + 2.5);
+  } else {
+    camLat += (P.lat - camLat) * Math.min(1, dt * 4);
+    const bs = P.s - 10.5, ls = P.s + 16;
+    const k = REDUCED ? 0 : shake;
+    camera.position.set(cx(bs) + camLat * 0.75 + (Math.random() - 0.5) * k * 0.7, Math.max(hy(bs), hy(P.s)) + 5.3 + (Math.random() - 0.5) * k * 0.5, -bs);
+    const fov = 60 + (P.v / 35) * 10;
+    if (Math.abs(fov - camera.fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    camera.lookAt(cx(ls) + camLat * 0.4, hy(ls) + 1.0, -ls);
+    shake = Math.max(0, shake - dt * 2.2);
+  }
+  sky.dome.position.copy(camera.position);
+  sky.sun.position.set(camera.position.x - 230, camera.position.y + 62, camera.position.z - 640);
+  sky.sun.lookAt(camera.position);
+
+  if (mode === 'run') {
+    $('mph').textContent = Math.round(P.v * MPH);
+    $('meter').style.width = (meter * 100).toFixed(1) + '%';
+    $('meDot').style.left = (clamp(P.s / RUN, 0, 1) * 100) + '%';
+    copDots.forEach((d, i) => {
+      const c = cops[i];
+      d.style.display = c ? '' : 'none';
+      if (c) { d.style.left = (clamp(c.s / RUN, 0, 1) * 100) + '%'; d.style.opacity = c.stun > 0 ? 0.35 : 1; }
+    });
+    const left = Math.max(0, RUN - P.s) / 1609;
+    $('togo').textContent = left.toFixed(left < 0.1 ? 2 : 1) + ' mi to go';
+    let closest = 1e9;
+    for (const c of cops) if (c.stun <= 0) closest = Math.min(closest, Math.abs(P.s - c.s));
+    const danger = Math.max(meter, closest < 22 ? 0.3 * (1 - closest / 22) : 0);
+    $('alarm').style.opacity = (danger * (REDUCED ? 0.7 : 0.6 + 0.4 * Math.sin(clock * 11))).toFixed(3);
+  }
+  renderer.render(scene, camera);
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
+  if (mode === 'run') update(dt);
+  else if (mode === 'over') updateOver(dt);
+  draw(dt);
+  requestAnimationFrame(frame);
+}
+
+function resize() {
+  const w = stage.clientWidth || window.innerWidth, h = stage.clientHeight || window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  if (mode === 'setup' && w > 820) camera.setViewOffset(w, h, -205, 0, w, h); else camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+/* ---------- input ---------- */
+window.addEventListener('keydown', e => {
+  if (mode !== 'run') return;
+  const k = e.key.toLowerCase();
+  if (k === 'arrowleft' || k === 'a') keys.left = true;
+  else if (k === 'arrowright' || k === 'd') keys.right = true;
+  else if (k === 'arrowdown' || k === 's') keys.brake = true;
+  else if (k === ' ' || k === 'spacebar') { if (!e.repeat) dump(); }
+  else return;
+  e.preventDefault();
+});
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowleft' || k === 'a') keys.left = false;
+  else if (k === 'arrowright' || k === 'd') keys.right = false;
+  else if (k === 'arrowdown' || k === 's') keys.brake = false;
+});
+window.addEventListener('blur', () => { keys.left = keys.right = keys.brake = false; });
+function hold(el, key) {
+  const on = e => { e.preventDefault(); keys[key] = true; };
+  const offFn = () => { keys[key] = false; };
+  el.addEventListener('pointerdown', on);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(n => el.addEventListener(n, offFn));
+}
+hold($('padL'), 'left'); hold($('padR'), 'right');
+$('padDump').addEventListener('pointerdown', e => { e.preventDefault(); dump(); });
+$('padDump').addEventListener('keydown', e => { if (e.key === 'Enter') dump(); });
+stage.addEventListener('pointerdown', e => {
+  if (mode !== 'run' || e.pointerType === 'mouse') return;
+  const leftSide = e.clientX < stage.clientWidth / 2;
+  keys.left = leftSide; keys.right = !leftSide;
+});
+['pointerup', 'pointercancel'].forEach(n => stage.addEventListener(n, e => { if (e.pointerType !== 'mouse') { keys.left = keys.right = false; } }));
+
+/* ---------- setup sheet ---------- */
+function segment(host, options, current, pick) {
+  host.textContent = '';
+  Object.keys(options).forEach(id => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = host.id + '-' + id;
+    b.setAttribute('aria-pressed', String(id === current()));
+    const label = options[id].name || (id.charAt(0).toUpperCase() + id.slice(1));
+    b.appendChild(document.createTextNode(label));
+    if (options[id].slots) { const sm = document.createElement('small'); sm.textContent = options[id].slots + ' slots, ' + options[id].note; b.appendChild(sm); }
+    b.addEventListener('click', () => { pick(id); Array.prototype.forEach.call(host.children, ch => ch.setAttribute('aria-pressed', String(ch === b))); });
+    host.appendChild(b);
+  });
+}
+function refresh() {
+  const v = VEHICLES[cfg.vehicle];
+  cfg.cargo = clamp(cfg.cargo, 0, v.slots);
+  $('cargo').max = v.slots; $('cargo').value = cfg.cargo; $('heat').value = cfg.heat;
+  $('cargoOut').textContent = cfg.cargo + ' of ' + v.slots + ' crates';
+  $('heatOut').textContent = cfg.heat + ' / 100';
+  const me = topSpeed(cfg.vehicle, cfg.cargo), cop = copSpeed(cfg.heat), empty = topSpeed(cfg.vehicle, 0);
+  $('roMe').textContent = Math.round(me * MPH) + ' mph';
+  $('roCop').textContent = Math.round(cop * MPH) + ' mph';
+  $('roN').textContent = copCount(cfg.heat);
+  $('roTraffic').textContent = TIERS[cfg.tier].word;
+  const hint = $('hint');
+  if (me >= cop) { hint.textContent = 'You can outrun them if you keep it on the road. Every crash costs speed and a crate.'; hint.className = 'hint'; }
+  else if (empty >= cop) { hint.textContent = 'Loaded, they are faster than you. Dump crates to pull away, or drop one in front of a police car.'; hint.className = 'hint warn'; }
+  else { hint.textContent = 'They are faster than you even with an empty car. Crates and traffic are your only weapons.'; hint.className = 'hint warn'; }
+  P.cargo = cfg.cargo;
+  if (player) syncCrates();
+}
+function wireSetup() {
+  segment($('segVehicle'), VEHICLES, () => cfg.vehicle, id => {
+    cfg.vehicle = id; cfg.cargo = Math.min(cfg.cargo, VEHICLES[id].slots);
+    buildPlayerCar(); refresh();
+  });
+  segment($('segTier'), TIERS, () => cfg.tier, id => { cfg.tier = id; refresh(); buildRun(true); });
+  $('cargo').addEventListener('input', e => { cfg.cargo = +e.target.value; refresh(); });
+  $('heat').addEventListener('input', e => {
+    const before = copCount(cfg.heat); cfg.heat = +e.target.value; refresh();
+    if (copCount(cfg.heat) !== before) buildRun(true);
+  });
+  $('go').addEventListener('click', startRun);
+  $('again').addEventListener('click', startRun);
+  $('change').addEventListener('click', showSetup);
+}
+
+function start(saved) {
+  if (saved && VEHICLES[saved.vehicle]) cfg.vehicle = saved.vehicle;
+  if (saved && TIERS[saved.tier]) cfg.tier = saved.tier;
+  if (saved && isFinite(saved.heat)) cfg.heat = clamp(Math.round(saved.heat), 0, 100);
+  if (saved && isFinite(saved.cargo)) cfg.cargo = Math.max(0, Math.round(saved.cargo));
+  wireSetup();
+  buildPlayerCar();
+  refresh();
+  showSetup();
+  requestAnimationFrame(frame);
+}
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ vehicle: cfg.vehicle, tier: cfg.tier, heat: cfg.heat, cargo: cfg.cargo }));
+if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+})();
+</script>
+</body>
+</html>
