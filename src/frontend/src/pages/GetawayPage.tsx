@@ -111,6 +111,7 @@ export default function GetawayPage() {
         heat={setup.heat}
         populationTier={setup.populationTier}
         seed={setup.seed}
+        jump={setup.jump}
         onFinish={finishLeg}
         onUnavailable={() => { setUnavailable(true); setStage('menu') }}
       />
@@ -137,6 +138,7 @@ export default function GetawayPage() {
           <div className="space-y-5">
             <div className={`${card} p-4 text-sm text-stone-300 space-y-2`}>
               <p>Run a full load to the county line. Every crate still aboard when you cross is delivered, and delivered crates are your score.</p>
+              <p>The bridge is out on every road. Hit the ramp at 45 mph or better and you clear the river; slower and you land in it and lose half your load. A full truck is too heavy to make it — throw a few crates first.</p>
               <p>Then do it again with a fresh load — hotter each time, with more police and more traffic. The run ends when they catch you.</p>
               <p>Past every county line somebody is waiting: a madam, a deputy, a man with a razor. What you give them, sell them or refuse them follows you down the road.</p>
               <p className="text-stone-500">Steer with the arrow keys or A / D, or hold the left or right side of the screen. Space or the button dumps a crate: you go faster and it can take out the car behind, but it won't count.</p>
