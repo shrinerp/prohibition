@@ -1,4 +1,5 @@
 import React from 'react'
+import { submitOutlook, submitSummary } from '../data/police'
 
 interface PoliceDialogProps {
   heat: number
@@ -29,12 +30,6 @@ function HeatBar({ heat }: { heat: number }) {
   )
 }
 
-function outcomeText(heat: number, cargo: number): string {
-  if (heat < 30) return 'Low heat — they probably won\'t find anything.'
-  if (heat >= 50) return `High heat — expect to lose all ${cargo} units and half your cash.`
-  return `Mid heat — they may seize about half your cargo (${Math.floor(cargo / 2)} units).`
-}
-
 export default function PoliceDialog({
   heat, bribeCost, populationTier, totalCargo, cash, onSubmit, onBribe, onRun,
   canDrive = false, chaseAbandoned = false, driveBusy = false, onDrive
@@ -62,7 +57,7 @@ export default function PoliceDialog({
             </span>
           </div>
           <HeatBar heat={heat} />
-          <p className="text-xs text-stone-500 italic">{outcomeText(heat, totalCargo)}</p>
+          <p className="text-xs text-stone-500 italic">{submitOutlook(heat, totalCargo, cash)}</p>
         </div>
 
         {/* Choices */}
@@ -74,11 +69,7 @@ export default function PoliceDialog({
           >
             <p className="font-bold text-stone-200 text-sm">🙏 Submit to Search</p>
             <p className="text-xs text-stone-500 mt-0.5">
-              {heat < 30
-                ? 'They find nothing. Heat −5.'
-                : heat >= 50
-                  ? `Seize all cargo + 50% cash. Heat −10.`
-                  : `Seize ~half cargo. Heat −5.`}
+              {submitSummary(heat, totalCargo, cash)}
             </p>
           </button>
 
