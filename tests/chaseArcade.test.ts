@@ -175,6 +175,21 @@ describe('arcade stops', async () => {
     }
   })
 
+  it('everyone at a stop has a name, a greeting and things to ask that they answer', () => {
+    for (const stop of STOPS) {
+      expect(stop.speaker.length, stop.id).toBeGreaterThan(3)
+      expect(stop.greeting.length, stop.id).toBeGreaterThan(40)
+      expect(stop.talk.length, stop.id).toBeGreaterThanOrEqual(2)
+      expect(new Set(stop.talk.map(l => l.ask)).size).toBe(stop.talk.length)
+      for (const line of stop.talk) {
+        expect(line.ask.length).toBeGreaterThan(8)
+        expect(line.reply.length).toBeGreaterThan(30)
+      }
+      // No portrait is named until its file is in the repo.
+      if (stop.portrait) expect(stop.portrait).toMatch(/^\/characters\/stops\/[a-z_]+\.(jpg|webp|png)$/)
+    }
+  })
+
   it('every stop can be left without paying, or has a choice that costs no crates', () => {
     for (const stop of STOPS) expect(stop.choices.some(c => (c.crates ?? 0) >= 0), stop.id).toBe(true)
   })
