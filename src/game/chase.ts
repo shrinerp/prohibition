@@ -29,6 +29,13 @@ export const CHASE = {
   policeSpeedShare: 0.84,
   /** Share gained per point of heat. At 100 heat police reach 99% of the vehicle's empty top speed. */
   policeSharePerHeat: 0.0015,
+  /**
+   * The slowest a police car ever goes, in m/s, at zero heat and per point of heat.
+   * Police match a fast vehicle, but they do not slow down for a slow one: a truck
+   * cannot outrun them and has to fight them off with its load instead.
+   */
+  policeMinSpeed: 22.8,
+  policeMinSpeedPerHeat: 0,
   /** Heat added by escaping in a chase. The dice give +5; a chase is won far more often, so it costs more. */
   escapeHeat: 10,
   /** Longest run the server will believe, in seconds. */
@@ -113,7 +120,8 @@ export function chasePoliceSpeed(heat: number, vehicleId: string): number {
   const h = Math.max(0, Math.min(100, heat))
   const vehicle = VEHICLES[vehicleId]
   const empty = CHASE.baseSpeed * Math.pow(vehicle ? vehicle.movementMultiplier : 1, CHASE.speedExponent)
-  return empty * (CHASE.policeSpeedShare + h * CHASE.policeSharePerHeat)
+  const matched = empty * (CHASE.policeSpeedShare + h * CHASE.policeSharePerHeat)
+  return Math.max(matched, CHASE.policeMinSpeed + h * CHASE.policeMinSpeedPerHeat)
 }
 
 /** How many police cars give chase at a given heat. */

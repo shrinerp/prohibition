@@ -54,6 +54,9 @@ Things the table shows that are not intended:
 
 - **Loaded truck at high heat** is below the other vehicles (36% dumping freely, against 64–86%). Left as is: closing the gap needs a rule change, such as the truck throwing two crates at a time, rather than a constant.
 - **An empty vehicle is harder for a novice than a half-loaded one** (for example 16% against 70% for the Workhorse at heat 45). With nothing to throw, a weak driver has no way to shake a police car off after a crash.
+- **Police do not slow down for a truck.** After play on staging, a loaded truck at low heat was being reached only about twice a run, costing two crates. Police now have a minimum speed (`policeMinSpeed`, 22.8 m/s), which only the truck is slow enough to meet: they are 18% faster than a full truck at any heat, up from 4% at low heat. Measured with a full truck and the careful driver: police reach it about 3 times a run at heat 10–25 instead of 2 (3.4 crates lost, was 2.5), and escapes at heat 40–55 fall from about 75% to about 50%. The rows for the truck in the table above predate this.
+- **The minimum stays under the truck's empty speed (23.6 m/s) on purpose.** A driver with nothing left to throw must still be able to get away. A higher minimum was tried (26 m/s) and an empty Workhorse or truck could never escape.
+- **Police brake as they arrive** (`copApproachBase`, `copApproachPerMetre`, `copDropBack`). A police car closing much faster than the player used to sail past and spend a quarter of the chase in front, where it cannot catch anyone. It now slows on the way in and drops back if it does get ahead.
 - **Dumping freely sometimes does worse than driving carefully** at mid heat (Workhorse and truck, full load). The scripted driver throws crates before it needs to; a person would not.
 - **Heat 85 and heat 100 play almost the same.** Most of the difficulty arrives with the third police car at 70.
 
@@ -71,6 +74,7 @@ Speeds live in `src/game/chase.ts` (`CHASE`) and are copied in `src/frontend/src
 |---|---|---|---|
 | Police speed | 23 m/s + 0.06 per heat, for every vehicle | 84% of the vehicle's empty top speed + 0.15 points per heat (first tuned to 80% + 0.18) | A Whiskey Runner used to outrun police without steering; an empty truck could not escape at high heat. Raised after play on staging found police too slow |
 | Police and traffic | Dodged only a car dead ahead within 18 m | Look 0.9 s ahead and take the nearest clear line (`copLookAheadSeconds`) | Police wrecked themselves in traffic once or twice a chase, so they were rarely close |
+| `policeMinSpeed` | none | 22.8 m/s | A loaded truck was barely pressed at low heat. Kept under the truck's empty speed so an empty truck can still escape |
 | `fullLoadPenalty` | 16%, plus 0.2% per unit | 18%, no per-unit part | The per-unit part punished the truck twice |
 | `escapeHeat` | 5 (shared with the dice) | 10 | See Decisions |
 | `catchUpGap` | 70 m | 12 m | Police hung back out of reach, so crashes cost nothing |
