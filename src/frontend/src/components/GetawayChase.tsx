@@ -52,7 +52,7 @@ function eventText(e: ChaseEvent): string | null {
     case 'cop_wrecked': return e.by === 'crate' ? 'A police car spun out' : e.by === 'river' ? 'A police car is in the river' : 'A police car hit traffic'
     case 'jump_ahead': return `Bridge out — jump it at ${Math.ceil(JUMP_MIN_SPEED * MPH)} mph`
     case 'landed': return 'Made it'
-    case 'dirt_ahead': return `Dirt road on the ${e.side > 0 ? 'right' : 'left'} — a shortcut, rough on a heavy load`
+    case 'dirt_ahead': return `Sharp bend ahead — keep ${e.side > 0 ? 'right' : 'left'} for the dirt shortcut, rough on a heavy load`
     case 'shaken': return 'A crate bounced off'
     case 'splash': return e.cratesLost > 0 ? `In the river. ${e.cratesLost} ${e.cratesLost === 1 ? 'crate' : 'crates'} lost.` : 'In the river'
     case 'county_line_ahead': return 'County line ahead'

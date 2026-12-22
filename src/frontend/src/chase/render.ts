@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
-import { DIRT, POLE_LAT, ROAD_HALF, RUN, SCENERY, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, useCourse } from './road'
+import { DIRT, POLE_LAT, ROAD_HALF, RUN, SCENERY, clamp, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, trackSlope, useCourse, type DirtTrack } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import type { ChaseSim, DroppedCrate } from './sim'
 import type { QualityLevel } from './quality'
@@ -189,13 +189,13 @@ export class ChaseRenderer {
     const shown = P.cargo > 0 ? Math.max(1, Math.round(Math.min(1, P.cargo / slots) * this.player.crates.length)) : 0
     this.player.crates.forEach((m, i) => { m.visible = i < shown })
     const slip = P.v > 1 ? P.latVel / Math.max(P.v, 8) : 0
-    this.place(this.player.group, P.s, P.lat, -Math.atan(slip), P.steer * this.player.lean, ground(P.s, P.lat) + P.y, false, this.pitchOf(P))
+    this.place(this.player.group, P.s, P.lat, -Math.atan(slip), P.steer * this.player.lean, ground(P.s, P.lat) + P.y, false, this.pitchOf(P), P.track)
     if (this.jump) this.splashFor(P, P, dt)
 
     const blink = Math.floor(clock * 6) % 2
     sim.cops.forEach((c, i) => {
       const car = this.cops[i]
-      this.place(car.group, c.s, c.lat, c.spin, 0, ground(c.s, c.lat) + c.y, false, this.pitchOf(c))
+      this.place(car.group, c.s, c.lat, c.spin, 0, ground(c.s, c.lat) + c.y, false, this.pitchOf(c), c.track)
       if (this.jump) this.splashFor(c, c, 0)
       car.lamp.material.color.setHex((blink + i) % 2 ? 0xff3b2a : 0x5a1410)
       car.group.visible = c.s > P.s - 90
@@ -220,19 +220,21 @@ export class ChaseRenderer {
       }
     }
 
-    this.camLat += (P.lat - this.camLat) * Math.min(1, dt * 4)
+    // On a dirt road the camera follows the track, which runs straight while the highway bends away.
+    const line = (s: number) => cx(s) + (P.track ? (trackLat(P.track, clamp(s, P.track.from, P.track.to)) as number) : 0)
+    this.camLat += (P.lat - (line(P.s) - cx(P.s)) - this.camLat) * Math.min(1, dt * 4)
     this.camLift += (P.y - this.camLift) * Math.min(1, dt * 5)
     const back = P.s - 10.5
     const ahead = P.s + 16
     const k = this.reducedMotion ? 0 : sim.shake
     this.camera.position.set(
-      cx(back) + this.camLat * 0.75 + (Math.random() - 0.5) * k * 0.7,
+      line(back) + this.camLat * 0.75 + (Math.random() - 0.5) * k * 0.7,
       Math.max(hy(back), hy(P.s)) + 5.3 + this.camLift * 0.75 + (Math.random() - 0.5) * k * 0.5,
       -back,
     )
     const fov = this.baseFov + (P.v / 35) * 10
     if (Math.abs(fov - this.camera.fov) > 0.05) { this.camera.fov = fov; this.camera.updateProjectionMatrix() }
-    this.camera.lookAt(cx(ahead) + this.camLat * 0.4, hy(ahead) + 1.0 + this.camLift * 0.5, -ahead)
+    this.camera.lookAt(line(ahead) + this.camLat * 0.4, hy(ahead) + 1.0 + this.camLift * 0.5, -ahead)
 
     this.dome.position.copy(this.camera.position)
     this.sun.position.set(this.camera.position.x - 230, this.camera.position.y + 62, this.camera.position.z - 640)
@@ -263,9 +265,11 @@ export class ChaseRenderer {
 
   /* ---------- placement ---------- */
 
-  private place(g: THREE.Object3D, s: number, lat: number, yawExtra = 0, roll = 0, y?: number, oncoming = false, pitch = 0): void {
+  private place(g: THREE.Object3D, s: number, lat: number, yawExtra = 0, roll = 0, y?: number, oncoming = false, pitch = 0, track: DirtTrack | null = null): void {
     g.position.set(cx(s) + lat, (y === undefined ? hy(s) : y) + 0.06, -s)
-    g.rotation.set(Math.atan(dhy(s)) * (oncoming ? -1 : 1) + pitch, -Math.atan(dcx(s)) + yawExtra, roll, 'YXZ')
+    // A car on a dirt road points along it, not along the highway bending away beside it.
+    const heading = dcx(s) + (track ? trackSlope(track, s) : 0)
+    g.rotation.set(Math.atan(dhy(s)) * (oncoming ? -1 : 1) + pitch, -Math.atan(heading) + yawExtra, roll, 'YXZ')
   }
 
   /** Nose up on the take-off ramp, along its path through the air, nose down into the water. */
@@ -340,8 +344,19 @@ export class ChaseRenderer {
     // The classic course keeps the fields it has always had; other courses get their own.
     const R = rng(course.seed === null ? 1920 : course.scenerySeed ^ 0x51f15e)
     const fieldShift = course.seed === null ? 0 : course.scenerySeed % 97
-    // Land is left smooth where a dirt road runs, so the track lies on it cleanly.
-    const smoothLand = (s: number, lat: number) => course.tracks.some(t => s > t.from - 12 && s < t.to + 12 && Math.sign(lat) === t.side && Math.abs(lat) < DIRT.offset + 14)
+    // Where a dirt road runs, the land's columns on that side are moved to sit either side of it,
+    // so the ground is drawn level under the track however far from the highway it has got.
+    const SIDE = [6.5, 10, 16, 26, 40, 62, 95, 150, 230]
+    const column = (s: number, lat: number): { lat: number; rough: number } => {
+      const t = course.tracks.find(t => t.side === Math.sign(lat) && s >= t.from && s <= t.to)
+      if (!t) return { lat, rough: 1 }
+      const a = Math.abs(trackLat(t, s) as number), w = smooth((a - 13) / 10)
+      if (w <= 0) return { lat, rough: 1 }
+      const gap = a - 13.5
+      const moved = [6.5, 6.5 + gap / 3, 6.5 + (gap * 2) / 3, a - 7, a, a + 7, a + 22, a + 60, Math.max(230, a + 120)]
+      const i = SIDE.indexOf(Math.abs(lat))
+      return { lat: t.side * (SIDE[i] + (moved[i] - SIDE[i]) * w), rough: 1 - w }
+    }
     const LATS = [-230, -150, -95, -62, -40, -26, -16, -10, -6.5, 6.5, 10, 16, 26, 40, 62, 95, 150, 230]
     const S0 = -90, S1 = RUN + 440, STEP = 5
     const rows = Math.ceil((S1 - S0) / STEP)
@@ -352,9 +367,9 @@ export class ChaseRenderer {
         const a = Math.abs(lat)
         // The random numbers are drawn either way, so a track does not reshuffle the rest of the land.
         const j1 = (R() - 0.5), j2 = (R() - 0.5), j3 = (R() - 0.5)
-        const rough = smoothLand(S0 + r * STEP, lat) ? 0 : 1
+        const col = column(S0 + r * STEP, lat), rough = col.rough
         const ss = S0 + r * STEP + (a > 8 ? j1 * 3 * rough : 0)
-        const ll = lat + (a > 12 ? j2 * a * 0.12 * rough : 0)
+        const ll = col.lat + (a > 12 ? j2 * a * 0.12 * rough : 0)
         const cut = this.jump ? riverCut(S0 + r * STEP) : 0
         row.push(v3(cx(ss) + ll, ground(ss, ll) + (a > 12 ? j3 * 1.3 * rough : 0) - cut, -ss))
       }
@@ -393,7 +408,7 @@ export class ChaseRenderer {
     this.scene.add(road.mesh(roadMat), dash.mesh(dashMat))
     if (this.jump) this.buildRiver()
 
-    // Dirt roads: a pale rutted strip that leaves the road, runs beside it and comes back.
+    // Dirt roads: a pale rutted strip that carries straight on where the highway bends away, and meets it again.
     if (course.tracks.length) {
       const dirt = new Builder()
       const DA = new THREE.Color(0x9b7a4c), DB = new THREE.Color(0x8c6d43), RUT = new THREE.Color(0x6f5535)
@@ -411,7 +426,8 @@ export class ChaseRenderer {
             dirt.quad(at(s, c0 + rut - 0.22, 0.17), at(s, c0 + rut + 0.22, 0.17), at(s2, c1 + rut - 0.22, 0.17), at(s2, c1 + rut + 0.22, 0.17), RUT)
           }
         }
-        this.roadSign(t.side > 0 ? 'DIRT ROAD >' : '< DIRT ROAD', t.from - 60, t.side * 7.4)
+        this.roadSign(t.side > 0 ? 'SHORTCUT >' : '< SHORTCUT', t.from - 70, t.side * 7.4)
+        this.roadSign(t.side > 0 ? '< SHARP BEND' : 'SHARP BEND >', t.from - 25, -t.side * 7.4)
       }
       this.scene.add(dirt.mesh(roadMat))
     }
