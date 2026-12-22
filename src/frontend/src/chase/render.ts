@@ -98,6 +98,10 @@ export class ChaseRenderer {
   private crates = new Map<DroppedCrate, THREE.Mesh>()
   private camLat = 2.5
   private camLift = 0
+  /** The dirt road the camera last followed, and how far it has eased over to it (0 highway, 1 dirt road). */
+  private camTrack: DirtTrack | null = null
+  private camOnTrack = 0
+  private camOnTrackVel = 0
   private jump = false
   private splashes: { mesh: THREE.Mesh; age: number }[] = []
   private wasWet = new Map<object, boolean>()
@@ -223,7 +227,14 @@ export class ChaseRenderer {
     }
 
     // On a dirt road the camera follows the track, which runs straight while the highway bends away.
-    const line = (s: number) => cx(s) + (P.track ? (trackLat(P.track, clamp(s, P.track.from, P.track.to)) as number) : 0)
+    // It eases between the two roads instead of jumping when the car changes from one to the other.
+    if (P.track) this.camTrack = P.track
+    // A spring with no overshoot, so the move starts gently as well as ending gently.
+    const K = 5, step = Math.min(dt, 0.05)
+    this.camOnTrackVel += (K * K * ((P.track ? 1 : 0) - this.camOnTrack) - 2 * K * this.camOnTrackVel) * step
+    this.camOnTrack = clamp(this.camOnTrack + this.camOnTrackVel * step, 0, 1)
+    const ct = this.camTrack, onTrack = this.camOnTrack
+    const line = (s: number) => cx(s) + (ct ? (trackLat(ct, clamp(s, ct.from, ct.to)) as number) * onTrack : 0)
     this.camLat += (P.lat - (line(P.s) - cx(P.s)) - this.camLat) * Math.min(1, dt * 4)
     this.camLift += (P.y - this.camLift) * Math.min(1, dt * 5)
     const back = P.s - 10.5

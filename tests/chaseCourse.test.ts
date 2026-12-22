@@ -224,6 +224,46 @@ describe('dirt-road shortcuts', () => {
     expect(dirt.sim.player.track).toBeNull()
   })
 
+  it('coming off the shortcut is smooth: one change of road, and no sideways jolt', () => {
+    for (const vehicle of Object.keys(CHASE_VEHICLES)) {
+      const sim = createChase({ vehicle, cargo: 0, heat: 10, populationTier: 'small', seed: 9, course: withTrack })
+      const t = sim.course.tracks[0]
+      sim.cops.length = 0; sim.traffic.length = 0
+      let lastX = NaN, lastVx = NaN, worst = 0, changes = 0, was = false
+      while (sim.status === 'running' && sim.player.s < t.to + 60 && sim.time < 120) {
+        const P = sim.player
+        const target = trackLat(t, P.s) ?? t.side * 2.5
+        stepChase(sim, { steer: clampSteer((target - P.lat) * 0.6 - P.latVel * 0.25), brake: false, dump: false }, CHASE_STEP)
+        useCourse(sim.course)
+        // Where the car is in the world, not relative to either road.
+        const x = cx(P.s) + P.lat, vx = (x - lastX) / CHASE_STEP
+        if (P.s > t.to - 90) {
+          if (!Number.isNaN(lastVx)) worst = Math.max(worst, Math.abs(vx - lastVx))
+          if (!!P.track !== was) changes++
+        }
+        was = !!P.track; lastX = x; lastVx = vx
+      }
+      expect(changes, vehicle).toBe(1)
+      // Sideways speed never changes by more than 1 m/s in a step; the snap this replaced was 6 to 9.
+      expect(worst, vehicle).toBeLessThan(1)
+      expect(Math.abs(sim.player.lat), vehicle).toBeLessThan(ROAD_HALF)
+    }
+    useCourse(CLASSIC)
+  })
+
+  it('the last stretch of a dirt road, where it runs into the highway, cannot be joined', () => {
+    const c = makeCourse(withTrack), t = c.tracks[0]
+    useCourse(c)
+    const s = t.to - DIRT.mergeLength + 2
+    const sim = createChase({ vehicle: 'workhorse', cargo: 0, heat: 10, populationTier: 'small', seed: 9, course: withTrack })
+    sim.cops.length = 0; sim.traffic.length = 0
+    sim.player.s = s; sim.player.lat = trackLat(t, s) as number; sim.player.v = 20
+    expect(onDirtRoad(t, s, sim.player.lat)).toBe(true)
+    stepChase(sim, { steer: 0, brake: false, dump: false }, CHASE_STEP)
+    expect(sim.player.track).toBeNull()
+    useCourse(CLASSIC)
+  })
+
   it('a car that steers back onto the paving near the fork is back on the highway', () => {
     const sim = createChase({ vehicle: 'workhorse', cargo: 0, heat: 10, populationTier: 'small', seed: 9, course: withTrack })
     const t = sim.course.tracks[0]

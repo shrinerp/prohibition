@@ -4,7 +4,7 @@ import {
   type ChaseResult, type PopulationTier,
 } from './constants'
 import {
-  DIRT, LAT_LIMIT, ROAD_HALF, RUN, SCENERY, bulgeBend, clamp, courseFor, ddcx, onDirtRoad, rng, roadPace, trackAt, trackLat, useCourse,
+  DIRT, LAT_LIMIT, ROAD_HALF, RUN, SCENERY, bulgeBend, clamp, courseFor, ddcx, merging, onDirtRoad, rng, roadPace, trackAt, trackLat, trackSlope, useCourse,
   type Course, type DirtTrack,
 } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_START, jumpSurface, launchSpeedUp, overWater } from './jump'
@@ -256,10 +256,19 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     // dirt: it joins when its wheels are on the dirt road and off the paving, and it is back on the
     // highway as soon as it is on the paving again, which is where the dirt road ends up.
     const fork = trackAt(P.s)
-    if (!fork) P.track = null
-    else if (onDirtRoad(fork, P.s, P.lat)) P.track = fork
+    let next = P.track
+    if (!fork) next = null
+    // The last stretch runs back into the highway: a car comes off there, it cannot get on.
+    else if (onDirtRoad(fork, P.s, P.lat)) { if (P.track || !merging(fork, P.s)) next = fork }
     // Off the dirt and back within reach of the highway, it is the highway's again.
-    else if (P.track && Math.abs(P.lat) <= LAT_LIMIT) P.track = null
+    else if (P.track && Math.abs(P.lat) <= LAT_LIMIT) next = null
+    if (next !== P.track) {
+      // Sideways speed is measured from whichever road the car is on, and the two are moving apart
+      // or together. Carry the difference over, so the car keeps the line it was on.
+      const drift = (t: DirtTrack | null) => (t ? trackSlope(t, clamp(P.s, t.from, t.to)) * P.v : 0)
+      P.latVel += drift(P.track) - drift(next)
+      P.track = next
+    }
     // On a dirt road, sideways is measured from the track; on the highway, from the centre line.
     const centre = P.track ? (trackLat(P.track, P.s) as number) : 0
     let local = P.lat - centre
