@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react'
+import AdminBillboards from '../components/AdminBillboards'
 
 interface GameRow {
   id: string
@@ -50,7 +51,7 @@ const STATUS_COLORS: Record<string, string> = {
   ended:  'bg-stone-700 text-stone-400',
 }
 
-type Tab = 'games' | 'users' | 'analytics'
+type Tab = 'games' | 'users' | 'billboards' | 'analytics'
 
 interface AnalyticsTotals {
   requests: number; bytes: number; cachedRequests: number
@@ -247,7 +248,7 @@ export default function AdminPage() {
 
         {/* Tabs */}
         <div className="flex gap-1 border-b border-stone-800 mb-4">
-          {(['games', 'users', 'analytics'] as Tab[]).map(t => (
+          {(['games', 'users', 'billboards', 'analytics'] as Tab[]).map(t => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -257,7 +258,7 @@ export default function AdminPage() {
                   : 'border-transparent text-stone-500 hover:text-stone-300'
               }`}
             >
-              {t === 'games' ? `Games (${games.length})` : t === 'users' ? `Users (${users.length})` : 'Analytics'}
+              {t === 'games' ? `Games (${games.length})` : t === 'users' ? `Users (${users.length})` : t === 'billboards' ? 'Billboards' : 'Analytics'}
             </button>
           ))}
         </div>
@@ -426,6 +427,9 @@ export default function AdminPage() {
             </div>
           )
         )}
+        {/* ── Billboards tab ── */}
+        {tab === 'billboards' && <AdminBillboards />}
+
         {/* ── Analytics tab ── */}
         {tab === 'analytics' && (
           <div className="space-y-4">

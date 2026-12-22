@@ -19,7 +19,14 @@ export interface Billboard {
   style: BoardStyle
   /** One to three short lines; the first is painted largest. */
   lines: readonly string[]
+  /** Set on a board an admin placed: its id in the admin panel. The game's own boards have none. */
+  placedId?: number
+  /** A sponsor's own artwork, which fills the board in place of the lettering. */
+  image?: string
 }
+
+/** A board an admin has placed, as the server hands it to the game. */
+export interface PlacedBoard { id: number; style: BoardStyle; lines: readonly string[]; image?: string }
 
 export interface Still {
   s: number
@@ -89,8 +96,12 @@ function keepClear(course: Course, jump: boolean): { from: number; to: number; s
 /**
  * What stands beside this road. The same course and seed always give the same roadside. `seed`
  * is the chase's own seed, so the fixed road used in matches still shows different boards.
+ *
+ * Boards an admin has placed go up first, in an order that changes from chase to chase, and the
+ * game's own boards fill whatever spots are left. A road has only so many spots, so when more
+ * have been placed than fit, each chase shows a different few. Placing boards never moves a spot.
  */
-export function planRoadside(course: Course, seed: number, jump: boolean): Roadside {
+export function planRoadside(course: Course, seed: number, jump: boolean, placed: readonly PlacedBoard[] = []): Roadside {
   const R = rng(((course.seed ?? 1920) * 2654435761 + seed * 40503 + 0x0b0071e) >>> 0)
   const clear = keepClear(course, jump)
   const free = (s: number, side: 1 | -1, margin: number) =>
@@ -98,6 +109,11 @@ export function planRoadside(course: Course, seed: number, jump: boolean): Roads
 
   const deck = BOARDS.map((_, i) => i)
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]] }
+
+  // Its own dice, so that placing boards leaves every position where it was.
+  const P = rng(((course.seed ?? 1920) * 40503 + seed * 2654435761 + 0x5b0a2d5) >>> 0)
+  const first = placed.slice()
+  for (let i = first.length - 1; i > 0; i--) { const j = Math.floor(P() * (i + 1)); [first[i], first[j]] = [first[j], first[i]] }
 
   const billboards: Billboard[] = []
   let side: 1 | -1 = R() < 0.5 ? 1 : -1
@@ -107,8 +123,14 @@ export function planRoadside(course: Course, seed: number, jump: boolean): Roads
     if (at >= ROADSIDE.to) break
     const s = Math.round(at)
     if (!free(s, side, 0)) side = side === 1 ? -1 : 1
-    const board = BOARDS[deck[billboards.length % deck.length]]
-    billboards.push({ s, side, lat: side * ROADSIDE.boardLat, style: board.style, lines: board.lines })
+    const n = billboards.length
+    if (n < first.length) {
+      const p = first[n]
+      billboards.push({ s, side, lat: side * ROADSIDE.boardLat, style: p.style, lines: p.lines, placedId: p.id, ...(p.image ? { image: p.image } : {}) })
+    } else {
+      const board = BOARDS[deck[(n - first.length) % deck.length]]
+      billboards.push({ s, side, lat: side * ROADSIDE.boardLat, style: board.style, lines: board.lines })
+    }
     side = side === 1 ? -1 : 1
   }
 

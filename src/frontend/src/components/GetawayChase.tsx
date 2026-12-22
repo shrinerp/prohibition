@@ -5,6 +5,8 @@ import { CHASE_STEP, chaseResult, createChase, stepChase, type ChaseEvent } from
 import { JUMP, JUMP_MIN_SPEED } from '../chase/jump'
 import { ChaseRenderer } from '../chase/render'
 import { QUALITY_LEVELS, QualityGovernor } from '../chase/quality'
+import { loadPlacedBoards } from '../chase/placed'
+import type { PlacedBoard } from '../chase/roadside'
 
 /**
  * The playable "Make a Run For It": a short low-poly drive to the county line.
@@ -96,9 +98,17 @@ export default function GetawayChase(props: GetawayChaseProps) {
   const leftRef = useRef<HTMLButtonElement>(null)
   const rightRef = useRef<HTMLButtonElement>(null)
 
+  // The billboards an admin has placed. The chase starts once they are in, or after a short wait.
+  const [placed, setPlaced] = useState<readonly PlacedBoard[] | null>(null)
+  useEffect(() => {
+    let live = true
+    loadPlacedBoards().then(boards => { if (live) setPlaced(boards) })
+    return () => { live = false }
+  }, [])
+
   useEffect(() => {
     const stage = stageRef.current
-    if (!stage) return
+    if (!stage || !placed) return
     const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const sim = createChase({ vehicle, cargo, heat, populationTier, seed, jump, course })
     // Development only: lets the chase be inspected and positioned from the console.
@@ -108,7 +118,7 @@ export default function GetawayChase(props: GetawayChaseProps) {
     const governor = new QualityGovernor(coarsePointer() ? 1 : 0)
     let renderer: ChaseRenderer
     try {
-      renderer = new ChaseRenderer(stage, sim, { reducedMotion, quality: governor.settings })
+      renderer = new ChaseRenderer(stage, sim, { reducedMotion, quality: governor.settings, placed })
     } catch {
       callbacks.current.onUnavailable?.()
       return
@@ -293,7 +303,7 @@ export default function GetawayChase(props: GetawayChaseProps) {
       cleanups.forEach(fn => fn())
       renderer.dispose()
     }
-  }, [vehicle, cargo, heat, populationTier, seed, jump, course])
+  }, [vehicle, cargo, heat, populationTier, seed, jump, course, placed])
 
   const copCount = heat < 35 ? 1 : heat < 70 ? 2 : 3
   const panel = 'bg-stone-900/80 border border-amber-700/40'
