@@ -1,0 +1,153 @@
+import { describe, it, expect } from 'vitest'
+import {
+  ARCADE, ARCADE_VEHICLES, applyLeg, isBetter, legHeat, legSetup, legTier, loadBests, narrate, narrationKind, newRun, newRunSeed, recordRun,
+} from '../src/frontend/src/chase/arcade'
+import { CHASE_VEHICLES, type ChaseResult } from '../src/frontend/src/chase/constants'
+import { createChase } from '../src/frontend/src/chase/sim'
+
+const leg = (over: Partial<ChaseResult> = {}): ChaseResult =>
+  ({ seed: 1, escaped: true, cargoKept: 10, cargoDumped: 4, cargoSmashed: 2, seconds: 41.2, ...over })
+
+function memoryStore(initial: Record<string, string> = {}) {
+  const data = { ...initial }
+  return { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => { data[k] = v }, data }
+}
+
+describe('arcade legs', () => {
+  it('offers every vehicle the chase knows', () => {
+    expect(ARCADE_VEHICLES.map(v => v.id).sort()).toEqual(Object.keys(CHASE_VEHICLES).sort())
+  })
+
+  it('gets hotter every leg and stops at the top', () => {
+    expect(legHeat(1)).toBe(ARCADE.startHeat)
+    expect(legHeat(2)).toBe(ARCADE.startHeat + ARCADE.heatPerLeg)
+    for (let i = 1; i < 12; i++) expect(legHeat(i + 1)).toBeGreaterThanOrEqual(legHeat(i))
+    expect(legHeat(50)).toBe(ARCADE.maxHeat)
+    expect(legHeat(0)).toBe(ARCADE.startHeat)
+  })
+
+  it('moves from open road to the busiest traffic and stays there', () => {
+    expect([1, 2, 3, 4, 5, 9].map(legTier)).toEqual(['small', 'medium', 'large', 'major', 'major', 'major'])
+  })
+
+  it('starts every leg with a full load', () => {
+    for (const { id } of ARCADE_VEHICLES) {
+      for (const n of [1, 3, 8]) expect(legSetup(id, n, 4242).cargo).toBe(CHASE_VEHICLES[id].cargoSlots)
+    }
+  })
+
+  it('gives each leg its own seed, the same every time for the same run', () => {
+    const seeds = [1, 2, 3, 4, 5].map(n => legSetup('roadster', n, 99).seed)
+    expect(new Set(seeds).size).toBe(5)
+    expect(legSetup('roadster', 3, 99)).toEqual(legSetup('roadster', 3, 99))
+    for (const s of seeds) { expect(Number.isInteger(s)).toBe(true); expect(s).toBeGreaterThan(0) }
+  })
+
+  it('falls back to the workhorse for a vehicle it does not know', () => {
+    const setup = legSetup('zeppelin', 1, 5)
+    expect(setup.vehicle).toBe('workhorse')
+    expect(setup.cargo).toBe(CHASE_VEHICLES.workhorse.cargoSlots)
+  })
+
+  it('produces setups the simulation accepts as given', () => {
+    const setup = legSetup('truck', 6, newRunSeed())
+    const sim = createChase(setup)
+    expect(sim.vehicle).toBe('truck')
+    expect(sim.player.cargo).toBe(28)
+    expect(sim.cops.length).toBe(3)
+  })
+
+  it('makes run seeds that are positive integers', () => {
+    for (const r of [0, 0.5, 0.999999]) {
+      const s = newRunSeed(() => r)
+      expect(Number.isInteger(s)).toBe(true)
+      expect(s).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('arcade scoring', () => {
+  it('delivers the crates still aboard at each county line', () => {
+    let run = newRun('workhorse')
+    run = applyLeg(run, leg({ cargoKept: 10 }))
+    run = applyLeg(run, leg({ cargoKept: 7 }))
+    expect(run).toMatchObject({ legs: 2, delivered: 17, over: false })
+    expect(run.seconds).toBeCloseTo(82.4, 5)
+  })
+
+  it('ends the run when caught, and the crates aboard are lost', () => {
+    let run = applyLeg(newRun('truck'), leg({ cargoKept: 20 }))
+    run = applyLeg(run, leg({ escaped: false, cargoKept: 25, seconds: 12 }))
+    expect(run).toMatchObject({ legs: 1, delivered: 20, over: true })
+    expect(run.seconds).toBeCloseTo(53.2, 5)
+  })
+
+  it('ignores anything after the run is over', () => {
+    const over = applyLeg(newRun('truck'), leg({ escaped: false }))
+    expect(applyLeg(over, leg({ cargoKept: 28 }))).toBe(over)
+  })
+
+  it('counts an escape with nothing left aboard as a county line but no crates', () => {
+    expect(applyLeg(newRun('roadster'), leg({ cargoKept: 0 }))).toMatchObject({ legs: 1, delivered: 0, over: false })
+  })
+
+  it('ranks by crates delivered, then by county lines', () => {
+    expect(isBetter({ delivered: 5, legs: 1 }, null)).toBe(true)
+    expect(isBetter({ delivered: 0, legs: 0 }, null)).toBe(false)
+    expect(isBetter({ delivered: 30, legs: 2 }, { delivered: 29, legs: 5 })).toBe(true)
+    expect(isBetter({ delivered: 30, legs: 3 }, { delivered: 30, legs: 2 })).toBe(true)
+    expect(isBetter({ delivered: 30, legs: 2 }, { delivered: 30, legs: 2 })).toBe(false)
+    expect(isBetter({ delivered: 10, legs: 9 }, { delivered: 30, legs: 2 })).toBe(false)
+  })
+})
+
+describe('arcade best runs', () => {
+  it('keeps a best per vehicle and reports a new one', () => {
+    const store = memoryStore()
+    const first = recordRun(store, { vehicle: 'roadster', legs: 2, delivered: 14, seconds: 90, over: true })
+    expect(first.isNewBest).toBe(true)
+    const worse = recordRun(store, { vehicle: 'roadster', legs: 1, delivered: 9, seconds: 50, over: true })
+    expect(worse.isNewBest).toBe(false)
+    expect(worse.bests.roadster).toEqual({ delivered: 14, legs: 2 })
+    const other = recordRun(store, { vehicle: 'truck', legs: 1, delivered: 20, seconds: 60, over: true })
+    expect(other.isNewBest).toBe(true)
+    expect(loadBests(store)).toEqual({ roadster: { delivered: 14, legs: 2 }, truck: { delivered: 20, legs: 1 } })
+  })
+
+  it('reads missing, broken or tampered storage as no bests', () => {
+    expect(loadBests(null)).toEqual({})
+    expect(loadBests(memoryStore({ 'prohibition.getaway.best.v1': 'not json' }))).toEqual({})
+    expect(loadBests(memoryStore({ 'prohibition.getaway.best.v1': '[1,2]' }))).toEqual({})
+    expect(loadBests(memoryStore({ 'prohibition.getaway.best.v1': '{"zeppelin":{"delivered":9,"legs":1},"truck":{"delivered":"lots"}}' }))).toEqual({})
+  })
+
+  it('still reports a best when storage refuses to save', () => {
+    const store = { getItem: () => null, setItem: () => { throw new Error('quota') } }
+    const out = recordRun(store, { vehicle: 'truck', legs: 1, delivered: 12, seconds: 40, over: true })
+    expect(out.isNewBest).toBe(true)
+    expect(out.bests.truck).toEqual({ delivered: 12, legs: 1 })
+  })
+})
+
+describe('arcade narrator', () => {
+  const run = (over: Partial<ReturnType<typeof newRun>> = {}) => ({ ...newRun('roadster'), ...over })
+
+  it('picks the kind of line from how the leg ended', () => {
+    expect(narrationKind(run({ legs: 1, delivered: 10 }), leg({ cargoDumped: 0, cargoSmashed: 0 }))).toBe('crossedWhole')
+    expect(narrationKind(run({ legs: 1, delivered: 6 }), leg({ cargoKept: 6 }))).toBe('crossedLight')
+    expect(narrationKind(run({ legs: 1 }), leg({ cargoKept: 0 }))).toBe('crossedEmpty')
+    expect(narrationKind(run({ over: true }), leg({ escaped: false }))).toBe('caughtEarly')
+    expect(narrationKind(run({ legs: 2, delivered: 15, over: true }), leg({ escaped: false }))).toBe('caughtLate')
+  })
+
+  it('always has something to say, and says the same thing about the same leg', () => {
+    for (const seed of [0, 1, 2, 7, 123456789, -5, 3.7]) {
+      for (const result of [leg({ seed }), leg({ seed, cargoKept: 0 }), leg({ seed, escaped: false }), leg({ seed, cargoDumped: 0, cargoSmashed: 0 })]) {
+        const line = narrate(run({ legs: 1 }), result)
+        expect(typeof line).toBe('string')
+        expect(line.length).toBeGreaterThan(20)
+        expect(narrate(run({ legs: 1 }), result)).toBe(line)
+      }
+    }
+  })
+})

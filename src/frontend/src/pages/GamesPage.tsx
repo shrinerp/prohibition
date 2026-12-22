@@ -190,6 +190,7 @@ export default function GamesPage() {
       <div className="max-w-4xl mx-auto flex items-center justify-between mb-6">
         <img src="/logo.png" alt="Prohibitioner" className="h-12 w-auto object-contain drop-shadow-lg" />
         <div className="flex items-center gap-4">
+          <a href="/getaway" className="text-xs font-bold text-amber-500 hover:text-amber-300 transition cursor-pointer">🚗 The Getaway ›</a>
           <a href="/how-to-play" className="text-xs text-stone-600 hover:text-amber-400 transition cursor-pointer">How to Play ›</a>
           {isAdmin && <a href="/admin" className="text-xs text-stone-600 hover:text-stone-400 transition cursor-pointer">Admin ›</a>}
           <button
