@@ -25,9 +25,10 @@ export const ARCADE_VEHICLES: Array<{ id: string; name: string; blurb: string }>
 
 const TIERS: PopulationTier[] = ['small', 'medium', 'large', 'major']
 
-/** Heat for a leg, counting from 1. */
-export function legHeat(leg: number): number {
-  return Math.min(ARCADE.maxHeat, ARCADE.startHeat + (Math.max(1, leg) - 1) * ARCADE.heatPerLeg)
+/** Heat for a leg, counting from 1. `offset` is what the driver's dealings along the way have added or bought off. */
+export function legHeat(leg: number, offset = 0): number {
+  const base = ARCADE.startHeat + (Math.max(1, leg) - 1) * ARCADE.heatPerLeg
+  return Math.max(0, Math.min(ARCADE.maxHeat, base + offset))
 }
 
 /** Traffic gets heavier for the first four legs, then stays at its heaviest. */
@@ -41,12 +42,12 @@ export function newRunSeed(random: () => number = Math.random): number {
 }
 
 /** Everything the chase needs for one leg: a full load, hotter each time. */
-export function legSetup(vehicle: string, leg: number, runSeed: number): ChaseParams {
+export function legSetup(vehicle: string, leg: number, runSeed: number, heatOffset = 0): ChaseParams {
   const spec = CHASE_VEHICLES[vehicle] ?? CHASE_VEHICLES.workhorse
   return {
     vehicle: CHASE_VEHICLES[vehicle] ? vehicle : 'workhorse',
     cargo: spec.cargoSlots,
-    heat: legHeat(leg),
+    heat: legHeat(leg, heatOffset),
     populationTier: legTier(leg),
     seed: ((runSeed + leg * 7919) >>> 0) % 0x7fffffff || 1,
   }
@@ -61,10 +62,14 @@ export interface ArcadeRun {
   /** Seconds driven, including the leg that ended the run. */
   seconds: number
   over: boolean
+  /** Heat added to (or bought off) every leg from here on, by deals made at the stops. */
+  heatOffset: number
+  /** What each crate delivered on the next leg is worth. 1 unless a deal changed it. */
+  nextCrateValue: number
 }
 
 export function newRun(vehicle: string): ArcadeRun {
-  return { vehicle, legs: 0, delivered: 0, seconds: 0, over: false }
+  return { vehicle, legs: 0, delivered: 0, seconds: 0, over: false, heatOffset: 0, nextCrateValue: 1 }
 }
 
 /** Fold a finished leg into the run. Crates only count if the county line was reached. */
@@ -72,7 +77,8 @@ export function applyLeg(run: ArcadeRun, result: ChaseResult): ArcadeRun {
   if (run.over) return run
   const seconds = Math.round((run.seconds + result.seconds) * 10) / 10
   if (!result.escaped) return { ...run, seconds, over: true }
-  return { ...run, legs: run.legs + 1, delivered: run.delivered + Math.max(0, result.cargoKept), seconds }
+  const earned = Math.round(Math.max(0, result.cargoKept) * run.nextCrateValue)
+  return { ...run, legs: run.legs + 1, delivered: run.delivered + earned, seconds, nextCrateValue: 1 }
 }
 
 export interface ArcadeBest { delivered: number; legs: number }
@@ -117,28 +123,28 @@ export function recordRun(store: Store | null, run: ArcadeRun): { bests: Record<
 /** The narrator's verdict on a leg. Dry, and never on the driver's side. */
 const NARRATION = {
   crossedWhole: [
-    'Not a drop spilled. The buyer wept. You pretended not to notice, and charged him extra.',
-    'The whole load, untouched. Either you are very good or the police are very distracted, and you have decided not to ask.',
-    'Every crate accounted for. You consider going straight, and laugh so hard you nearly miss the turn.',
+    'Not a drop spilled. By midnight it will be in a hundred glasses, and by morning in a dozen fistfights.',
+    'The whole load, untouched. The buyer pays in bills that smell of perfume and cordite. You do not ask which came first.',
+    'Every crate accounted for. Somewhere tonight a man will drink your work and go home to break something he loves.',
   ],
   crossedLight: [
-    'Some of the load is now decorating a police radiator. Call it a donation to the widows and orphans.',
-    'You arrive lighter than you left. So does every man who has met a county sheriff.',
-    'The buyer counts the crates, then counts them again, slower. You admire the scenery.',
+    'Some of the load is in a ditch with a deputy in it. The county will call it an accident. The county always does.',
+    'You arrive lighter than you left. The buyer takes the difference out of your end, and one finger off the count for the insult.',
+    'What you threw off the back will be found by children in the morning. That is not your problem. Nothing is, at this speed.',
   ],
   crossedEmpty: [
-    'You cross the line with an empty bed and a clear conscience. Only one of those pays.',
-    'Nothing left to deliver. The buyer asks what he is paying for. "The story," you tell him.',
+    'You cross the line with an empty bed. The man you were hauling for does not accept apologies, but he does accept teeth.',
+    'Nothing left to deliver. You have risked your neck to move air across a county line.',
   ],
   caughtEarly: [
-    'Pinched before the first county line. Your mother was right about you, and she would like that noted.',
-    'You told the officer the crates were medicinal. He asked for which disease. You said "Tuesday."',
-    'The desk sergeant calls it his easiest collar since the man who tried to bribe him with his own wallet.',
+    'Pinched before the first county line. The deputies split your load three ways and book you for the empty truck.',
+    'They work you over in the back of the wagon, mostly out of boredom. Your liquor is at the sheriff\'s poker game by nine.',
+    'The desk sergeant has seen your kind: farm boys who thought the money was easy. He has buried a few.',
   ],
   caughtLate: [
-    'They got you in the end. They always do. But a great many people are having a better evening because of you.',
-    'Pinched — though not before the county got its drink. Somewhere a speakeasy toasts your name and mispronounces it.',
-    'The judge will call it a career. You would have called it a pretty good Thursday.',
+    'They got you in the end. The men you made rich tonight will not send a lawyer. They will send someone to see what you say.',
+    'Pinched. The county drank well because of you, and three of them will not see Sunday. The paper will blame the weather.',
+    'The judge who sentences you has your whiskey in his cellar. He gives you two years and compliments the vintage.',
   ],
 } as const
 
