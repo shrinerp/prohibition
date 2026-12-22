@@ -14,7 +14,9 @@ const VEHICLE_IDS = Object.keys(CHASE_VEHICLES)
 const drive = (skill: Skill) => (seed: number): Driver => skilledDriver(skill, seed)
 const full = (id: string) => CHASE_VEHICLES[id].cargoSlots
 
-describe('chase balance', () => {
+// These run thousands of whole chases. They take about a second each on an idle machine, but several
+// times that when the machine is busy, so they get more than the default five seconds.
+describe('chase balance', { timeout: 60_000 }, () => {
   it('nobody escapes without steering: any vehicle, load, heat or city size', () => {
     const escapes: string[] = []
     for (const vehicle of VEHICLE_IDS) for (const heat of [0, 50, 100]) for (const cargo of [0, full(vehicle)]) {

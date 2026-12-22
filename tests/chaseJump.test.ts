@@ -59,12 +59,13 @@ describe('river jump: off unless asked for', () => {
     const plain = createChase(setup({ jump: undefined }))
     const off = createChase(setup({ jump: false }))
     const driver = skilledDriver(SKILLS.good, 4242), driver2 = skilledDriver(SKILLS.good, 4242)
+    let leftRoad = false
     while (plain.status === 'running' && plain.time < 200) {
       stepChase(plain, driver(plain), CHASE_STEP)
       stepChase(off, driver2(off), CHASE_STEP)
-      expect(plain.player.y).toBe(0)
-      expect(plain.player.air || plain.player.wet).toBe(false)
+      if (plain.player.y !== 0 || plain.player.air || plain.player.wet) leftRoad = true
     }
+    expect(leftRoad).toBe(false)
     expect(off.player.s).toBe(plain.player.s)
     expect(off.time).toBe(plain.time)
   })
@@ -190,7 +191,10 @@ describe('river jump: police and traffic', () => {
   it('traffic waits at the broken bridge and never drives into the river', () => {
     for (const seed of [1, 77, 4242, 99991]) {
       const sim = alone({ seed, populationTier: 'major' })
-      drive(sim, { each: s => { for (const t of s.traffic) if (!t.wreck) expect(overWater(t.s), `seed ${seed}`).toBe(false) } })
+      // Collected and checked once: an assertion per car per step made this the slowest test in the suite.
+      let inRiver = 0
+      drive(sim, { each: s => { for (const t of s.traffic) if (!t.wreck && overWater(t.s)) inRiver++ } })
+      expect(inRiver, `seed ${seed}`).toBe(0)
     }
   })
 })
