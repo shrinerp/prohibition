@@ -39,6 +39,64 @@ export async function buildMarketPrices(
   if (stmts.length > 0) await db.batch(stmts)
 }
 
+export interface MarketShocks {
+  seizures: Record<string, number>  // alcoholType → units seized by police
+  sales:    Record<string, number>  // alcoholType → units sold by players
+}
+
+function capitalize(s: string) { return s.charAt(0).toUpperCase() + s.slice(1) }
+
+/**
+ * Apply supply/demand shocks accumulated during the previous season to freshly
+ * generated market prices, then post newspaper-style game messages.
+ *
+ * Seizure shock (supply squeezed → price up):
+ *   5–19 units: +20%   20–39 units: +35%   40+: +50%
+ *
+ * Flood shock (supply glut → price down):
+ *   40–79 units: −20%   80–149 units: −30%   150+: −45%
+ */
+export async function applyMarketShocks(
+  db: Env['PROHIBITIONDB'],
+  gameId: string,
+  nextSeason: number,
+  shocks: MarketShocks
+): Promise<string[]> {
+  const messages: string[] = []
+  const updates: ReturnType<typeof db.prepare>[] = []
+
+  for (const [alcoholType, units] of Object.entries(shocks.seizures)) {
+    if (units < 5) continue
+    const pct  = units >= 40 ? 50 : units >= 20 ? 35 : 20
+    const mult = 1 + pct / 100
+    updates.push(db.prepare(
+      `UPDATE market_prices SET price = MIN(999, CAST(ROUND(price * ?) AS INTEGER))
+       WHERE game_id = ? AND season = ? AND alcohol_type = ?`
+    ).bind(mult, gameId, nextSeason, alcoholType))
+    messages.push(
+      `📰 Federal agents raided bootleggers last season, seizing ${units} units of ${alcoholType}. ` +
+      `${capitalize(alcoholType)} prices are up ${pct}%.`
+    )
+  }
+
+  for (const [alcoholType, units] of Object.entries(shocks.sales)) {
+    if (units < 40) continue
+    const pct  = units >= 150 ? 45 : units >= 80 ? 30 : 20
+    const mult = 1 - pct / 100
+    updates.push(db.prepare(
+      `UPDATE market_prices SET price = MAX(5, CAST(ROUND(price * ?) AS INTEGER))
+       WHERE game_id = ? AND season = ? AND alcohol_type = ?`
+    ).bind(mult, gameId, nextSeason, alcoholType))
+    messages.push(
+      `📰 The market was flooded with ${units} units of ${alcoholType} last season. ` +
+      `${capitalize(alcoholType)} prices have dropped ${pct}%.`
+    )
+  }
+
+  if (updates.length > 0) await db.batch(updates)
+  return messages
+}
+
 const STARTING_CASH_BY_SEASONS: Record<number, number> = { 13: 2000, 26: 1000, 52: 500 }
 function startingCash(totalSeasons: number): number {
   return STARTING_CASH_BY_SEASONS[totalSeasons] ?? 500
