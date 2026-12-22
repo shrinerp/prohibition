@@ -67,7 +67,9 @@ export default function GetawayPage() {
   const [unavailable, setUnavailable] = useState(() => !webglAvailable())
 
   const leg = run.legs + 1
-  const setup = useMemo(() => legSetup(run.vehicle, leg, runSeed, run.heatOffset), [run.vehicle, leg, runSeed, run.heatOffset])
+  // `/getaway?course=classic` keeps the fixed road, so one feature can be tested over and over.
+  const [classic] = useState(() => new URLSearchParams(window.location.search).get('course') === 'classic')
+  const setup = useMemo(() => legSetup(run.vehicle, leg, runSeed, run.heatOffset, classic), [run.vehicle, leg, runSeed, run.heatOffset, classic])
   const stop = useMemo(() => stopFor(runSeed, Math.max(1, run.legs)), [runSeed, run.legs])
   const nextHeat = legHeat(leg, run.heatOffset)
 
@@ -112,6 +114,7 @@ export default function GetawayPage() {
         populationTier={setup.populationTier}
         seed={setup.seed}
         jump={setup.jump}
+        course={setup.course}
         onFinish={finishLeg}
         onUnavailable={() => { setUnavailable(true); setStage('menu') }}
       />
@@ -138,7 +141,8 @@ export default function GetawayPage() {
           <div className="space-y-5">
             <div className={`${card} p-4 text-sm text-stone-300 space-y-2`}>
               <p>Run a full load to the county line. Every crate still aboard when you cross is delivered, and delivered crates are your score.</p>
-              <p>The bridge is out on every road. Hit the ramp at 45 mph or better and you clear the river; slower and you land in it and lose half your load. A full truck is too heavy to make it — throw a few crates first.</p>
+              <p>Every road is different. On some the bridge is out: hit the ramp at 45 mph or better and you clear the river; slower and you land in it and lose half your load. A full truck is too heavy to make it — throw a few crates first.</p>
+              <p>Some have a dirt road that leaves the highway and rejoins it further on. It is a shortcut with no traffic, and police only follow if they are right behind you — but it is rough, and shakes crates off anything more than half full.</p>
               <p>Then do it again with a fresh load — hotter each time, with more police and more traffic. The run ends when they catch you.</p>
               <p>Past every county line somebody is waiting: a madam, a deputy, a man with a razor. What you give them, sell them or refuse them follows you down the road.</p>
               <p className="text-stone-500">Steer with the arrow keys or A / D, or hold the left or right side of the screen. Space or the button dumps a crate: you go faster and it can take out the car behind, but it won't count.</p>

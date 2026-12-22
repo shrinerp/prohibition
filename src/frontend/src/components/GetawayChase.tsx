@@ -17,6 +17,8 @@ import { QUALITY_LEVELS, QualityGovernor } from '../chase/quality'
 export interface GetawayChaseProps {
   /** The bridge is out: a river to jump part-way along. Only The Getaway asks for it. */
   jump?: boolean
+  /** Seed for the road itself. Leave it out for the classic, fixed course. */
+  course?: number
   /** Vehicle id from the stopped vehicle, e.g. 'workhorse'. */
   vehicle: string
   /** Units aboard the stopped vehicle. */
@@ -50,6 +52,8 @@ function eventText(e: ChaseEvent): string | null {
     case 'cop_wrecked': return e.by === 'crate' ? 'A police car spun out' : e.by === 'river' ? 'A police car is in the river' : 'A police car hit traffic'
     case 'jump_ahead': return `Bridge out — jump it at ${Math.ceil(JUMP_MIN_SPEED * MPH)} mph`
     case 'landed': return 'Made it'
+    case 'dirt_ahead': return `Dirt road on the ${e.side > 0 ? 'right' : 'left'} — a shortcut, rough on a heavy load`
+    case 'shaken': return 'A crate bounced off'
     case 'splash': return e.cratesLost > 0 ? `In the river. ${e.cratesLost} ${e.cratesLost === 1 ? 'crate' : 'crates'} lost.` : 'In the river'
     case 'county_line_ahead': return 'County line ahead'
     case 'finished': return e.escaped ? 'County line' : 'Pinched'
@@ -60,6 +64,7 @@ function eventText(e: ChaseEvent): string | null {
 export default function GetawayChase(props: GetawayChaseProps) {
   const { vehicle, cargo, heat, populationTier, seed } = props
   const jump = !!props.jump
+  const course = props.course
   const coarsePointer = () => typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
   const [touchSeen, setTouchSeen] = useState(coarsePointer)
   const showPads = props.touchControls ?? touchSeen
@@ -95,7 +100,7 @@ export default function GetawayChase(props: GetawayChaseProps) {
     const stage = stageRef.current
     if (!stage) return
     const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const sim = createChase({ vehicle, cargo, heat, populationTier, seed, jump })
+    const sim = createChase({ vehicle, cargo, heat, populationTier, seed, jump, course })
     // Development only: lets the chase be inspected and positioned from the console.
     if (import.meta.env.DEV) (window as unknown as { __chase?: unknown }).__chase = sim
 
@@ -132,7 +137,7 @@ export default function GetawayChase(props: GetawayChaseProps) {
       if (mphRef.current) {
         mphRef.current.textContent = String(Math.round(P.v * MPH))
         // Coming up to the river, the speed shows red until it is enough to clear it.
-        const approaching = jump && P.s > JUMP.lip - JUMP.warnDistance && P.s < JUMP.lip
+        const approaching = sim.jump && P.s > JUMP.lip - JUMP.warnDistance && P.s < JUMP.lip
         mphRef.current.style.color = approaching ? (P.v >= JUMP_MIN_SPEED ? '#86efac' : '#f87171') : ''
       }
       if (cratesRef.current) cratesRef.current.textContent = String(P.cargo)
@@ -288,7 +293,7 @@ export default function GetawayChase(props: GetawayChaseProps) {
       cleanups.forEach(fn => fn())
       renderer.dispose()
     }
-  }, [vehicle, cargo, heat, populationTier, seed, jump])
+  }, [vehicle, cargo, heat, populationTier, seed, jump, course])
 
   const copCount = heat < 35 ? 1 : heat < 70 ? 2 : 3
   const panel = 'bg-stone-900/80 border border-amber-700/40'

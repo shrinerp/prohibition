@@ -76,6 +76,16 @@ export const CHASE_SIM = {
   copLookAheadSeconds: 0.9,
   /** Seconds between crates when dumping. */
   dumpCooldown: 0.25,
+  /** Top speed on a dirt track, as a share of the road's. */
+  dirtSpeed: 0.92,
+  /** How much further a metre driven on a dirt track gets you than a metre on the road: it cuts the bends. */
+  shortcutGain: 0.3,
+  /** A load above this share of the vehicle's slots is shaken loose on rough ground... */
+  dirtSafeLoad: 0.5,
+  /** ...at one crate for every this many metres. */
+  dirtCrateEvery: 45,
+  /** A police car this close behind at the fork follows the player onto the dirt. */
+  copFollowGap: 40,
 } as const
 
 export const CHASE_TRAFFIC_GAP: Record<PopulationTier, number> = {

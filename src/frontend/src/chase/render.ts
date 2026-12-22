@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
-import { POLE_LAT, ROAD_HALF, RUN, SCENERY, cx, dcx, dhy, ground, hy, rng, smooth } from './road'
+import { DIRT, POLE_LAT, ROAD_HALF, RUN, SCENERY, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, useCourse } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import type { ChaseSim, DroppedCrate } from './sim'
 import type { QualityLevel } from './quality'
@@ -112,7 +112,8 @@ export class ChaseRenderer {
   /** Throws if WebGL is not available. */
   constructor(private host: HTMLElement, sim: ChaseSim, opts: { reducedMotion?: boolean; quality?: QualityLevel } = {}) {
     this.reducedMotion = !!opts.reducedMotion
-    this.jump = !!sim.params.jump
+    useCourse(sim.course)
+    this.jump = sim.jump
     if (opts.quality) this.pixelRatioCap = opts.quality.pixelRatioCap
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.canvas = this.renderer.domElement
@@ -182,6 +183,7 @@ export class ChaseRenderer {
 
   /** `clock` is seconds since the chase mounted; it only drives blinking lights. */
   draw(sim: ChaseSim, dt: number, clock: number): void {
+    useCourse(sim.course)
     const P = sim.player
     const slots = CHASE_VEHICLES[sim.vehicle].cargoSlots
     const shown = P.cargo > 0 ? Math.max(1, Math.round(Math.min(1, P.cargo / slots) * this.player.crates.length)) : 0
@@ -193,7 +195,7 @@ export class ChaseRenderer {
     const blink = Math.floor(clock * 6) % 2
     sim.cops.forEach((c, i) => {
       const car = this.cops[i]
-      this.place(car.group, c.s, c.lat, c.spin, 0, hy(c.s) + c.y, false, this.pitchOf(c))
+      this.place(car.group, c.s, c.lat, c.spin, 0, ground(c.s, c.lat) + c.y, false, this.pitchOf(c))
       if (this.jump) this.splashFor(c, c, 0)
       car.lamp.material.color.setHex((blink + i) % 2 ? 0xff3b2a : 0x5a1410)
       car.group.visible = c.s > P.s - 90
@@ -334,7 +336,12 @@ export class ChaseRenderer {
   /* ---------- land, road, trees, poles, barns, county line ---------- */
 
   private buildWorld(): void {
-    const R = rng(1920)
+    const course = currentCourse()
+    // The classic course keeps the fields it has always had; other courses get their own.
+    const R = rng(course.seed === null ? 1920 : course.scenerySeed ^ 0x51f15e)
+    const fieldShift = course.seed === null ? 0 : course.scenerySeed % 97
+    // Land is left smooth where a dirt road runs, so the track lies on it cleanly.
+    const smoothLand = (s: number, lat: number) => course.tracks.some(t => s > t.from - 12 && s < t.to + 12 && Math.sign(lat) === t.side && Math.abs(lat) < DIRT.offset + 14)
     const LATS = [-230, -150, -95, -62, -40, -26, -16, -10, -6.5, 6.5, 10, 16, 26, 40, 62, 95, 150, 230]
     const S0 = -90, S1 = RUN + 440, STEP = 5
     const rows = Math.ceil((S1 - S0) / STEP)
@@ -343,10 +350,13 @@ export class ChaseRenderer {
       const row: THREE.Vector3[] = []
       for (const lat of LATS) {
         const a = Math.abs(lat)
-        const ss = S0 + r * STEP + (a > 8 ? (R() - 0.5) * 3 : 0)
-        const ll = lat + (a > 12 ? (R() - 0.5) * a * 0.12 : 0)
+        // The random numbers are drawn either way, so a track does not reshuffle the rest of the land.
+        const j1 = (R() - 0.5), j2 = (R() - 0.5), j3 = (R() - 0.5)
+        const rough = smoothLand(S0 + r * STEP, lat) ? 0 : 1
+        const ss = S0 + r * STEP + (a > 8 ? j1 * 3 * rough : 0)
+        const ll = lat + (a > 12 ? j2 * a * 0.12 * rough : 0)
         const cut = this.jump ? riverCut(S0 + r * STEP) : 0
-        row.push(v3(cx(ss) + ll, ground(ss, ll) + (a > 12 ? (R() - 0.5) * 1.3 : 0) - cut, -ss))
+        row.push(v3(cx(ss) + ll, ground(ss, ll) + (a > 12 ? j3 * 1.3 * rough : 0) - cut, -ss))
       }
       grid.push(row)
     }
@@ -361,7 +371,7 @@ export class ChaseRenderer {
         let base: THREE.Color
         if (mid < 11) base = VERGE
         else if (mid > 120) base = HILL
-        else base = FIELDS[(((Math.floor(s / 70) * 7 + c * 13) % FIELDS.length) + FIELDS.length) % FIELDS.length]
+        else base = FIELDS[(((Math.floor(s / 70) * 7 + c * 13 + fieldShift) % FIELDS.length) + FIELDS.length) % FIELDS.length]
         land.quad(grid[r][c], grid[r][c + 1], grid[r + 1][c], grid[r + 1][c + 1], shade(base), shade(base))
       }
     }
@@ -382,6 +392,29 @@ export class ChaseRenderer {
     }
     this.scene.add(road.mesh(roadMat), dash.mesh(dashMat))
     if (this.jump) this.buildRiver()
+
+    // Dirt roads: a pale rutted strip that leaves the road, runs beside it and comes back.
+    if (course.tracks.length) {
+      const dirt = new Builder()
+      const DA = new THREE.Color(0x9b7a4c), DB = new THREE.Color(0x8c6d43), RUT = new THREE.Color(0x6f5535)
+      const at = (s: number, lat: number, up: number) => v3(cx(s) + lat, ground(s, lat) + up, -s)
+      for (const t of course.tracks) {
+        for (let s = t.from, i = 0; s < t.to; s += 4, i++) {
+          const s2 = Math.min(s + 4, t.to)
+          const c0 = trackLat(t, s) as number, c1 = trackLat(t, s2) as number
+          // Narrow where it joins the road, full width once it is clear of it.
+          const w0 = DIRT.halfWidth * smooth((Math.abs(c0) - DIRT.startLat) / 4), w1 = DIRT.halfWidth * smooth((Math.abs(c1) - DIRT.startLat) / 4)
+          if (w0 + w1 < 0.2) continue
+          dirt.quad(at(s, c0 - w0, 0.14), at(s, c0 + w0, 0.14), at(s2, c1 - w1, 0.14), at(s2, c1 + w1, 0.14), i % 2 ? DA : DB)
+          for (const rut of [-1.1, 1.1]) {
+            if (w0 < 1.6 || w1 < 1.6) continue
+            dirt.quad(at(s, c0 + rut - 0.22, 0.17), at(s, c0 + rut + 0.22, 0.17), at(s2, c1 + rut - 0.22, 0.17), at(s2, c1 + rut + 0.22, 0.17), RUT)
+          }
+        }
+        this.roadSign(t.side > 0 ? 'DIRT ROAD >' : '< DIRT ROAD', t.from - 60, t.side * 7.4)
+      }
+      this.scene.add(dirt.mesh(roadMat))
+    }
 
     /* trees */
     const flat = (g: THREE.BufferGeometry) => { const n = g.toNonIndexed(); n.computeVertexNormals(); g.dispose(); return n }
@@ -420,6 +453,7 @@ export class ChaseRenderer {
       props.box(1.9, 0.14, 0.14, 0x3d2c22, p.x, p.y + 6.9, p.z)
     }
     for (let s = 430; s < RUN + 380; s += 8) {
+      if (course.tracks.some(t => t.side === -1 && s > t.from && s < t.to && Math.abs((trackLat(t, s) as number) + 7.3) < DIRT.halfWidth + 1)) continue
       if (this.jump && s > JUMP.lip - 6 && s < JUMP_FAR + 6) continue
       const p = onRoad(s, -7.3)
       props.box(0.14, 1.0, 0.14, 0x4a382b, p.x, p.y + 0.5, p.z)
