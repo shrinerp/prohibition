@@ -38,7 +38,9 @@ export default function FedStopDialog({ fineCost, jailSeasons, cargoUnits, cash,
           {/* Pay the fine */}
           <button
             onClick={onPay}
-            className="w-full text-left px-3 py-2.5 rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 transition"
+            disabled={cash < 200}
+            title={cash < 200 ? `You need at least $200 to pay a federal fine (you have $${cash.toLocaleString()})` : undefined}
+            className="w-full text-left px-3 py-2.5 rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
           >
             <p className="font-bold text-stone-200 text-sm">
               💵 Pay the Fine — ${actualFine.toLocaleString()}

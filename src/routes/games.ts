@@ -1492,7 +1492,7 @@ gamesRouter.post('/:id/turn', async (c) => {
         `SELECT COUNT(*) AS count FROM player_missions WHERE player_id = ? AND status = 'held'`
       ).bind(playerRow.id).first<{ count: number }>()
       if ((countRow?.count ?? 0) < 3) {
-        await drawMission(c.env.PROHIBITIONDB, gameId, playerRow.id, playerRow.current_season)
+        await drawMission(c.env.PROHIBITIONDB, gameId, playerRow.id, playerRow.current_season, undefined, playerRow.total_seasons)
       }
     }
 

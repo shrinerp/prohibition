@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+<!-- bootstrap-claude: project-specific below -->
+
 ## Project
 
 5-player async bootlegging strategy game set during Prohibition (1920–1933). Players produce alcohol, trade on city markets, bribe officials, claim territory, and evade police across 52 seasons.
@@ -10,12 +12,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 npm run dev          # Local dev via wrangler (Worker + D1)
-npm run deploy       # Build frontend then deploy Worker to Cloudflare
 npm test             # Run Vitest test suite
 npm run typecheck    # tsc --noEmit
 
 # Frontend only
 cd src/frontend && npx vite build   # Build SPA to dist/frontend/
+
+# Deploy (always build frontend first)
+npm run deploy:staging     # Build frontend + deploy to staging
+npm run db:migrate:staging # Apply DB migrations to staging
+npm run promote            # Deploy to production
+npm run db:migrate:prod    # Apply DB migrations to production
 
 # Database migrations (remote)
 npx wrangler d1 migrations apply prohibition --remote
@@ -23,7 +30,7 @@ npx wrangler d1 migrations apply prohibition --remote
 npx wrangler d1 execute prohibition --remote --command "ALTER TABLE ..."
 ```
 
-**Deploy** always runs `build:frontend` first — never deploy without it.
+**Deploy flow:** staging → migrate staging → promote → migrate prod. Always run `db:migrate:prod` after deploying schema changes.
 
 ## Architecture
 
@@ -87,3 +94,31 @@ npx wrangler d1 execute prohibition --remote --command "ALTER TABLE ..."
 - `game_cities.id` is the in-game city ID (not `city_pool.id`) — always join `game_cities gc JOIN city_pool cp ON gc.city_pool_id = cp.id`
 - `distilleries` has `UNIQUE(player_id, still_number)` — use `INSERT OR IGNORE` when granting a new still
 - Migration 0003 has a pre-existing duplicate column conflict on remote; apply new columns with `wrangler d1 execute --command` directly
+
+## Validation
+
+**Validation command:** `npm test && npm run typecheck`
+
+This is the **hard gate** for all workflow commands (`/wiggum`, `/close-issue`). Both must pass — do not mark work complete, close issues, or merge PRs until this command runs clean. For full build/test/run reference, see `agent_docs/build-and-test.md`.
+
+## Issue Scopes
+
+Scopes for commit messages and issue titles:
+- `game`: Core turn engine, game logic modules (`src/game/`)
+- `routes`: API endpoints (`src/routes/`)
+- `ui`: Frontend components and pages (`src/frontend/`)
+- `db`: Schema migrations (`migrations/`)
+- `npc`: NPC AI and automation
+- `push`: Web push notifications
+- `auth`: Authentication and session handling
+- `infra`: Cloudflare Worker config, wrangler, deployment
+
+## Architecture Rules
+
+- Never hardcode cargo slot counts — always look up `VEHICLES[playerRow.vehicle].cargoSlots` from `movement.ts`
+- All game state mutations go through `POST /:id/turn` — no side-effect endpoints
+- Shared types between backend and frontend are duplicated by design (no codegen) — keep them in sync manually
+- D1 queries: always join `game_cities gc JOIN city_pool cp ON gc.city_pool_id = cp.id` — never use `city_pool.id` directly
+- Frontend state: all in-game UI state lives in `GamePage.tsx` — no global stores
+
+For project structure and key files, see `agent_docs/project-structure.md`.

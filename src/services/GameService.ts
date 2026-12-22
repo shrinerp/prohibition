@@ -97,7 +97,7 @@ export async function applyMarketShocks(
   return messages
 }
 
-const STARTING_CASH_BY_SEASONS: Record<number, number> = { 13: 2000, 26: 1000, 52: 500 }
+const STARTING_CASH_BY_SEASONS: Record<number, number> = { 13: 4000, 26: 4000, 52: 4000 }
 function startingCash(totalSeasons: number): number {
   return STARTING_CASH_BY_SEASONS[totalSeasons] ?? 500
 }
@@ -299,12 +299,15 @@ export class GameService {
     }
 
     // Assign home bases — spread players across cities
+    // Shuffle cityNodes so the host doesn't always land in the first-inserted region (Midwest)
+    const shuffledCityNodes = [...cityNodes].sort(() => Math.random() - 0.5)
+
     const allPlayers = await this.env.PROHIBITIONDB.prepare(
       `SELECT id FROM game_players WHERE game_id = ? ORDER BY turn_order`
     ).bind(gameId).all<{ id: number }>()
 
     for (let i = 0; i < allPlayers.results.length; i++) {
-      const cityId = cityNodes[i % cityNodes.length].id
+      const cityId = shuffledCityNodes[i % shuffledCityNodes.length].id
       const playerId = allPlayers.results[i].id
       await this.env.PROHIBITIONDB.prepare(
         `UPDATE game_players SET home_city_id = ?, current_city_id = ? WHERE id = ?`
@@ -358,7 +361,7 @@ export class GameService {
     const { results: humanPlayers } = await this.env.PROHIBITIONDB.prepare(
       `SELECT id FROM game_players WHERE game_id = ? AND is_npc = 0 ORDER BY turn_order`
     ).bind(gameId).all<{ id: number }>()
-    await dealInitialMissions(this.env.PROHIBITIONDB, gameId, humanPlayers.map(p => p.id), 1)
+    await dealInitialMissions(this.env.PROHIBITIONDB, gameId, humanPlayers.map(p => p.id), 1, game.total_seasons)
 
     // Assign home bases and set deadline for first turn
     const deadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()

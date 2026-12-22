@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { getMissionCardDisplay } from '../data/missions'
 
 export interface Celebration {
-  type: 'claim_city' | 'upgrade_still' | 'upgrade_vehicle' | 'mission_complete' | 'vehicle_breakdown' | 'vehicle_warning' | 'steal_complete' | 'steal_blocked'
+  type: 'claim_city' | 'upgrade_still' | 'upgrade_vehicle' | 'mission_complete' | 'vehicle_breakdown' | 'vehicle_warning' | 'steal_complete' | 'steal_blocked' | 'sweep_result' | 'fed_intel_result' | 'snitch_identity_result'
   cityId?: number
   newTier?: number
   vehicleId?: string
@@ -13,6 +13,7 @@ export interface Celebration {
   repairCost?: number
   units?: number
   alcoholType?: string
+  snitchName?: string | null
 }
 
 const TIER_NAMES = ['', 'Basic Still', 'Copper Pot', 'Column Still', 'Industrial Press', 'Empire Distillery']
@@ -120,6 +121,30 @@ export default function CelebrationDialog({ celebration, cityName, onClose, onRe
     imageSrc = ''
     glowColor = 'rgba(239,68,68,0.45)'
     borderColor = 'border-red-500'
+  } else if (celebration.type === 'sweep_result') {
+    headline = (celebration.units ?? 0) > 0 ? 'Informant Found!' : 'All Clear'
+    subtext = (celebration.units ?? 0) > 0
+      ? `${cityName ?? 'This city'} is being watched. Someone has an informant here.`
+      : `${cityName ?? 'This city'} is clean — no informants detected.`
+    imageSrc = ''
+    glowColor = (celebration.units ?? 0) > 0 ? 'rgba(99,102,241,0.45)' : 'rgba(34,197,94,0.35)'
+    borderColor = (celebration.units ?? 0) > 0 ? 'border-indigo-500' : 'border-green-600'
+  } else if (celebration.type === 'fed_intel_result') {
+    headline = (celebration.units ?? 0) > 0 ? 'Intel Confirmed' : 'No Activity'
+    subtext = (celebration.units ?? 0) > 0
+      ? `Your federal contact confirms: ${cityName ?? 'that city'} has an informant in place.`
+      : `No informants reported in ${cityName ?? 'that city'}.`
+    imageSrc = ''
+    glowColor = (celebration.units ?? 0) > 0 ? 'rgba(99,102,241,0.45)' : 'rgba(120,113,108,0.35)'
+    borderColor = (celebration.units ?? 0) > 0 ? 'border-indigo-500' : 'border-stone-600'
+  } else if (celebration.type === 'snitch_identity_result') {
+    headline = celebration.snitchName ? 'Identity Confirmed' : 'No Snitches Found'
+    subtext = celebration.snitchName
+      ? `Your contact names the informant: ${celebration.snitchName}.`
+      : `No active informants found in this game.`
+    imageSrc = ''
+    glowColor = celebration.snitchName ? 'rgba(239,68,68,0.45)' : 'rgba(120,113,108,0.35)'
+    borderColor = celebration.snitchName ? 'border-red-500' : 'border-stone-600'
   }
 
   return (

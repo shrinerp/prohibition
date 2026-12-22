@@ -155,30 +155,32 @@ export interface FedStopContext {
   playerCount: number
   federalBribeActive: boolean
   cityBribed: boolean
-  /** Where the game is in its run. Passed by the turn engine; the roll does not use them yet. */
-  currentSeason?: number
-  totalSeasons?: number
+  currentSeason: number
+  totalSeasons: number
 }
 
 /**
  * Weighted probability roll for a Federal Stop.
- * Base 3%; modifiers for desperation factors; floor 0.5%.
- * Feds are NOT heat-based — they target struggling players more heavily.
+ * Feds only appear in the second half of the game.
+ * Base 1.5% once active; modest modifiers for desperation; floor 0.3%.
  */
 export function rollFedStop(ctx: FedStopContext): boolean {
-  let weight = 0.03
-  if (ctx.cityCount === 0)                      weight += 0.03  // lost home city
-  if (ctx.cash < 500)                           weight += 0.03  // desperate
-  if (ctx.jailedCount > 0)                      weight += 0.02  // prior record
-  if (ctx.rankByWealth === ctx.playerCount)     weight += 0.03  // last place
-  if (ctx.federalBribeActive)                   weight -= 0.015 // ongoing fed bribe
-  if (ctx.cityBribed)                           weight -= 0.01  // active city bribe
-  return Math.random() < Math.max(0.005, weight)
+  // Feds don't operate until the halfway point
+  if (ctx.currentSeason < Math.floor(ctx.totalSeasons / 2)) return false
+
+  let weight = 0.015                                           // base 1.5%
+  if (ctx.cityCount === 0)                  weight += 0.015   // lost home city
+  if (ctx.cash < 500)                       weight += 0.015   // desperate
+  if (ctx.jailedCount > 0)                  weight += 0.01    // prior record
+  if (ctx.rankByWealth === ctx.playerCount) weight += 0.015   // dead last
+  if (ctx.federalBribeActive)               weight -= 0.01    // ongoing fed bribe
+  if (ctx.cityBribed)                       weight -= 0.005   // active city bribe
+  return Math.random() < Math.max(0.003, weight)
 }
 
 /** Fine cost: 25% of cash, minimum $150. */
 export function calculateFedFineCost(cash: number): number {
-  return Math.max(150, Math.floor(cash * 0.25))
+  return Math.max(200, Math.floor(cash * 0.25))
 }
 
 /** Jail seasons for a fed stop: 1 minimum, +1 per 4 cargo units, max 8. */

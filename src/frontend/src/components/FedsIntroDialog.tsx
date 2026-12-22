@@ -51,7 +51,7 @@ export default function FedsIntroDialog({ onDismiss }: FedsIntroDialogProps) {
                 When the feds stop a struggling player, they offer a deal: <span className="text-stone-200 font-semibold">flip and work for us</span>. A player who accepts becomes a snitch — they can no longer win as a bootlegger.
               </p>
               <p className="text-xs text-stone-400">
-                Snitches place <span className="text-stone-200 font-semibold">informants</span> in cities to log who passes through. Once they can pin the net worth leader's location, they file an accusation — sending them to jail. If they succeed, <span className="text-stone-200 font-semibold">the feds win</span>.
+                Snitches place <span className="text-stone-200 font-semibold">informants</span> in cities to log who passes through. Once they can pin the net worth leader's location, they file an accusation — sending them to jail. If they succeed, <span className="text-stone-200 font-semibold">all bootleggers lose and the feds win</span>.
               </p>
               <p className="text-xs text-stone-400">
                 Anyone can be flipped. If the feds stop your operation, you may face the same choice.

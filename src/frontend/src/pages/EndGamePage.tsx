@@ -10,6 +10,7 @@ interface PlayerNetWorth {
   playerId: number
   isYou: boolean
   isNpc: boolean
+  role?: string
   name: string
   components: {
     cash: number
@@ -74,6 +75,7 @@ function getSeasonLabel(season: number, totalSeasons = 52): string {
 export default function EndGamePage() {
   const { id: gameId } = useParams<{ id: string }>()
   const [players, setPlayers] = useState<PlayerNetWorth[]>([])
+  const [fedsWon, setFedsWon] = useState(false)
   const [recap, setRecap] = useState<string | null>(null)
   const [totalSeasons, setTotalSeasons] = useState(52)
   const [loading, setLoading] = useState(true)
@@ -88,6 +90,7 @@ export default function EndGamePage() {
       .then((nw: { success: boolean; data?: { players: PlayerNetWorth[] }; message?: string }) => {
         if (nw.success && nw.data?.players?.length > 0) {
           setPlayers(nw.data.players)
+          setFedsWon(nw.data.fedsWon ?? false)
         } else {
           setFetchError(`Standings unavailable: ${nw.message ?? JSON.stringify(nw)}`)
         }
@@ -114,9 +117,12 @@ export default function EndGamePage() {
     Promise.all([nwFetch, rcFetch, stateFetch, timingFetch]).finally(() => setLoading(false))
   }, [gameId])
 
+  const bootleggers = players.filter(p => p.role !== 'snitch')
+  const snitches    = players.filter(p => p.role === 'snitch')
   const me = players.find(p => p.isYou)
-  const myRank = me ? players.indexOf(me) + 1 : null
-  const maxTotal = players[0]?.total ?? 1
+  const iAmSnitch = me?.role === 'snitch'
+  const myRank = me && !iAmSnitch ? bootleggers.indexOf(me) + 1 : null
+  const maxTotal = bootleggers[0]?.total ?? 1
 
   async function handleShare() {
     const url = `${window.location.origin}/results/${gameId}`
@@ -159,7 +165,18 @@ export default function EndGamePage() {
           <p className="text-stone-400 text-lg">{getSeasonLabel(totalSeasons, totalSeasons)} — The 21st Amendment has passed.</p>
 
           {/* Your placement */}
-          {me && myRank && (
+          {me && iAmSnitch && (
+            <div className="mt-8 inline-block">
+              <div className="border-2 border-indigo-800 bg-indigo-950/40 rounded-2xl px-10 py-6 shadow-[0_0_24px_rgba(99,102,241,0.2)]">
+                <p className="text-indigo-400 text-xs uppercase tracking-widest mb-1">You turned</p>
+                <p className="text-5xl font-black text-indigo-300 leading-none">🕵️ Fed</p>
+                <p className="text-indigo-400/70 text-sm mt-2 italic max-w-xs mx-auto">
+                  You traded your empire for a badge. The bootleggers played on without you.
+                </p>
+              </div>
+            </div>
+          )}
+          {me && myRank && !fedsWon && (
             <div className="mt-8 inline-block">
               <div className={`border-2 rounded-2xl px-10 py-6 ${RANK_STYLES[myRank]?.ring ?? 'border-stone-600'}`}>
                 <p className="text-stone-500 text-xs uppercase tracking-widest mb-1">You finished</p>
@@ -175,18 +192,75 @@ export default function EndGamePage() {
               </div>
             </div>
           )}
+          {me && myRank && fedsWon && (
+            <div className="mt-8 inline-block">
+              <div className="border-2 border-red-900 bg-red-950/30 rounded-2xl px-10 py-6 shadow-[0_0_24px_rgba(127,29,29,0.3)]">
+                <p className="text-red-500 text-xs uppercase tracking-widest mb-1">You were</p>
+                <p className="text-5xl font-black text-red-400 leading-none">Busted</p>
+                <p className="text-red-500/70 text-sm mt-2 italic max-w-xs mx-auto">
+                  The feds got their man. Every bootlegger goes down with the ship.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       <div className="max-w-4xl mx-auto px-6 py-10 space-y-10">
 
+        {/* Working with the Feds — shown first when feds won */}
+        {snitches.length > 0 && fedsWon && (
+          <section>
+            <h2 className="text-xs text-indigo-500 uppercase tracking-widest mb-4">🕵️ Working with the Feds</h2>
+            <div className="space-y-2">
+              {snitches.map(p => (
+                <div key={p.playerId} className="rounded-xl border border-indigo-900/60 bg-indigo-950/20 px-4 py-3 flex items-center gap-3">
+                  <span className="text-indigo-400 text-lg">🕵️</span>
+                  <div>
+                    <span className="text-indigo-300 font-semibold">
+                      {p.name}
+                      {p.isYou && <span className="text-xs text-indigo-500 font-normal ml-1.5">(you)</span>}
+                      {p.isNpc && <span className="text-xs text-indigo-600 font-normal ml-1.5">(NPC)</span>}
+                    </span>
+                    <p className="text-xs text-indigo-600 mt-0.5">Turned informant — successfully took down the leader</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Final Standings */}
         <section>
-          <h2 className="text-xs text-stone-500 uppercase tracking-widest mb-4">Final Standings</h2>
+          <h2 className="text-xs text-stone-500 uppercase tracking-widest mb-4">
+            {fedsWon ? 'Bootleggers' : 'Final Standings'}
+          </h2>
           <div className="space-y-3">
-            {players.map((p, i) => {
+            {bootleggers.map((p, i) => {
               const rank = i + 1
               const style = RANK_STYLES[rank]
+
+              if (fedsWon) {
+                return (
+                  <div
+                    key={p.playerId}
+                    className={`rounded-xl border px-4 py-3 flex items-center justify-between ${
+                      p.isYou ? 'border-red-900/60 bg-red-950/20' : 'border-stone-700 bg-stone-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-red-600 text-lg">✖</span>
+                      <span className={`font-semibold ${p.isYou ? 'text-red-400' : 'text-stone-400'}`}>
+                        {p.name}
+                        {p.isYou && <span className="text-xs text-red-600 font-normal ml-1.5">(you)</span>}
+                        {p.isNpc && <span className="text-xs text-stone-600 font-normal ml-1.5">(NPC)</span>}
+                      </span>
+                    </div>
+                    <span className="text-red-700 text-xs font-bold uppercase tracking-widest">Lost</span>
+                  </div>
+                )
+              }
+
               return (
                 <div
                   key={p.playerId}
@@ -266,6 +340,31 @@ export default function EndGamePage() {
             })}
           </div>
         </section>
+
+        {/* Working with the Feds — shown after standings when feds did not win */}
+        {snitches.length > 0 && !fedsWon && (
+          <section>
+            <h2 className="text-xs text-indigo-500 uppercase tracking-widest mb-4">🕵️ Working with the Feds</h2>
+            <div className="space-y-2">
+              {snitches.map(p => (
+                <div key={p.playerId} className="rounded-xl border border-indigo-900/60 bg-indigo-950/20 px-4 py-3 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <span className="text-indigo-400 text-lg">🕵️</span>
+                    <div>
+                      <span className="text-indigo-300 font-semibold">
+                        {p.name}
+                        {p.isYou && <span className="text-xs text-indigo-500 font-normal ml-1.5">(you)</span>}
+                        {p.isNpc && <span className="text-xs text-indigo-600 font-normal ml-1.5">(NPC)</span>}
+                      </span>
+                      <p className="text-xs text-indigo-600 mt-0.5">Turned informant — excluded from standings</p>
+                    </div>
+                  </div>
+                  <span className="text-indigo-400/60 font-bold tabular-nums">${p.total.toLocaleString()}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Turn Times */}
         {timing.length > 0 && (

@@ -396,6 +396,7 @@ export default function GamePage() {
   const [chaseStarting, setChaseStarting] = useState(false)
   const [chaseUnavailable, setChaseUnavailable] = useState(() => !webglAvailable())
   const [fedEncounter, setFedEncounter] = useState<{ fineCost: number; jailSeasons: number; cargoUnits: number } | null>(null)
+  const [sabotageConfirm, setSabotageConfirm] = useState(false)
   const [informantNetworkOpen, setInformantNetworkOpen] = useState(false)
   const [fedsOpen, setFedsOpen] = useState(false)
   const [fedsIntroSeen, setFedsIntroSeen] = useState(() => localStorage.getItem(`feds_intro_seen_${gameId}`) === '1')
@@ -762,8 +763,8 @@ export default function GamePage() {
   const isInJail  = !!player?.jailUntilSeason && !!game && player.jailUntilSeason > game.currentSeason
   const seasonLabel       = game ? getSeasonLabel(game.currentSeason, game.totalSeasons) : 'Spring 1921'
   const jailSeasonsLeft   = Math.max(0, (player?.jailUntilSeason ?? 0) - (game?.currentSeason ?? 0))
-  const currentPlayerName = fullState?.players[game?.currentPlayerIndex ?? 0]?.name ?? '—'
-  const turnOrderNames    = (fullState?.players ?? []).map(p => p.name)
+  const currentPlayerName = (fullState?.players ?? []).find(p => p.turnOrder === game?.currentPlayerIndex)?.name ?? '—'
+  const turnOrderNames    = (fullState?.players ?? []).slice().sort((a, b) => a.turnOrder - b.turnOrder).map(p => p.name)
   // Fleet-level derived state
   const primaryVehicle = player?.vehicles?.[0] ?? null
   const cargoUsed = (player?.vehicles ?? []).reduce((s, v) => s + v.inventory.reduce((vs, i) => vs + i.quantity, 0), 0)
@@ -1153,7 +1154,7 @@ export default function GamePage() {
       return
     }
     if (!moveMode) {
-      setViewCityId(prev => prev === cityId ? null : cityId)
+      setViewCityId(prev => { if (prev !== cityId) setSabotageConfirm(false); return prev === cityId ? null : cityId })
       return
     }
     if (!selectedVehicle) return
@@ -2349,10 +2350,7 @@ export default function GamePage() {
 
           {/* Map title */}
           <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none select-none">
-            <p className="text-amber-200/40 tracking-[0.5em] uppercase text-xs"
-               style={{ fontFamily: "'Courier New', Courier, monospace" }}>
-              Prohibitioner
-            </p>
+            <img src="/logo.png" alt="Prohibitioner" className="h-20 w-auto object-contain opacity-70" />
           </div>
 
           <TransformWrapper
@@ -2592,13 +2590,40 @@ export default function GamePage() {
                     const sabotageLabel = competitorStill?.tier === 1 ? '💣 Destroy Still' : '💣 Sabotage Still'
 
                     if (canSabotage) {
+                      const ownerName = fullState?.players.find(p => p.id === competitorStill!.ownerPlayerId)?.name ?? 'Opponent'
+                      const tierAfter = competitorStill!.tier - 1
+                      if (sabotageConfirm) {
+                        return (
+                          <div className="border border-red-700 rounded p-2 space-y-2 bg-red-950/40">
+                            <p className="text-xs text-red-300 leading-snug">
+                              <span className="font-semibold">{ownerName}</span> has a Tier {competitorStill!.tier} still.{' '}
+                              {tierAfter === 0
+                                ? 'Sabotaging will destroy it entirely.'
+                                : `Sabotaging will downgrade it to Tier ${tierAfter}.`}{' '}
+                              Cost: <span className="font-semibold">${sabotageCost.toLocaleString()}</span> · Heat: +{sabotageHeat}
+                            </p>
+                            <div className="flex gap-2">
+                              <button
+                                onClick={() => { setSabotageConfirm(false); submitSabotage() }}
+                                disabled={!canAffordSabotage}
+                                className="flex-1 py-1.5 border border-red-600 hover:bg-red-900/60 disabled:opacity-40 disabled:cursor-not-allowed text-red-400 font-bold rounded text-xs uppercase tracking-wide transition"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                onClick={() => setSabotageConfirm(false)}
+                                className="flex-1 py-1.5 border border-stone-600 hover:bg-stone-700 text-stone-400 font-bold rounded text-xs uppercase tracking-wide transition"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      }
                       return (
                         <button
-                          onClick={submitSabotage}
+                          onClick={() => setSabotageConfirm(true)}
                           disabled={!canAffordSabotage}
-                          title={competitorStill?.tier === 1
-                            ? `Destroy this Tier 1 still · Cost: $${sabotageCost.toLocaleString()} · Heat: +${sabotageHeat}`
-                            : `Cost: $${sabotageCost.toLocaleString()} · Heat: +${sabotageHeat}`}
                           className="w-full py-2 border border-red-800 hover:bg-red-900/40 disabled:opacity-40 disabled:cursor-not-allowed text-red-400 font-bold rounded uppercase tracking-wide text-sm transition"
                         >
                           {sabotageLabel} — ${sabotageCost.toLocaleString()}

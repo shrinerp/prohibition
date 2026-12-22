@@ -1,7 +1,22 @@
 @import "tailwindcss";
 
+/* Sepia dark palette — replaces all stone-* utilities globally */
+@theme {
+  --color-stone-50:  #fef9ef;
+  --color-stone-100: #f8edda;
+  --color-stone-200: #ecd9b8;
+  --color-stone-300: #d9bc8e;
+  --color-stone-400: #c4a06e;
+  --color-stone-500: #a07c50;
+  --color-stone-600: #6e5030;
+  --color-stone-700: #452f16;
+  --color-stone-800: #271808;
+  --color-stone-900: #1a1006;
+  --color-stone-950: #0d0703;
+}
+
 html, body, #root {
-  background-color: #1a0f00;
+  background-color: #1a1006;
   margin: 0;
   padding: 0;
   height: 100%;
