@@ -66,11 +66,14 @@ describe('police chase helpers', () => {
     }
   })
 
-  it('police outrun a fully loaded vehicle from mid heat up, so cargo has to be traded for speed', () => {
+  it('police outrun a fully loaded vehicle at any heat, so cargo has to be traded for speed', () => {
     for (const id of Object.keys(VEHICLES)) {
       const full = chaseTopSpeed(id, VEHICLES[id].cargoSlots)
-      expect(chasePoliceSpeed(0, id)).toBeLessThan(full)
-      expect(chasePoliceSpeed(35, id)).toBeGreaterThan(full)
+      const half = chaseTopSpeed(id, VEHICLES[id].cargoSlots / 2)
+      expect(chasePoliceSpeed(0, id)).toBeGreaterThan(full)
+      // ...but only just at zero heat: a half load is still faster than them there.
+      expect(chasePoliceSpeed(0, id)).toBeLessThan(half)
+      expect(chasePoliceSpeed(50, id)).toBeGreaterThan(half)
     }
   })
 
