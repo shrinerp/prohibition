@@ -30,6 +30,14 @@ export interface Env {
 
 const app = new Hono<{ Bindings: Env }>()
 
+// ── Global error handler — logs ALL unhandled route errors with a loud prefix ─
+app.onError((err, c) => {
+  const method = c.req.method
+  const path   = new URL(c.req.url).pathname
+  console.error(`\n████ UNHANDLED ERROR ████ ${method} ${path}\n${err.stack ?? err.message}\n████████████████████████\n`)
+  return c.json({ success: false, message: err.message || 'Internal Server Error' }, 500)
+})
+
 app.get('/health', (c) => c.json({ ok: true, service: 'prohibition', ts: Date.now() }))
 
 app.get('/llms.txt', (c) =>
