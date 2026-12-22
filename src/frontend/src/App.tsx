@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import HomePage    from './pages/HomePage'
 import LoginPage   from './pages/LoginPage'
@@ -9,6 +9,9 @@ import EndGamePage from './pages/EndGamePage'
 import AdminPage   from './pages/AdminPage'
 import HowToPlayPage from './pages/HowToPlayPage'
 import ShamePage from './pages/ShamePage'
+
+// Development-only harness for the getaway chase; absent from production builds.
+const ChaseDemoPage = import.meta.env.DEV ? lazy(() => import('./pages/ChaseDemoPage')) : null
 
 function StagingBanner() {
   if (!window.location.hostname.includes('staging')) return null
@@ -57,6 +60,7 @@ export default function App() {
           <Route path="/how-to-play" element={<HowToPlayPage />} />
           <Route path="/results/:gameId" element={<ShamePage />} />
           <Route path="/shame"       element={<ShamePage />} />
+          {ChaseDemoPage && <Route path="/dev/chase" element={<Suspense fallback={null}><ChaseDemoPage /></Suspense>} />}
           <Route path="*"            element={<Navigate to="/" replace />} />
         </Routes>
       </div>
