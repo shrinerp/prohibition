@@ -127,6 +127,9 @@ export function onDirtRoad(t: DirtTrack, s: number, lat: number): boolean {
   return c !== null && Math.abs(lat) > ROAD_HALF + 0.4 && Math.abs(lat - c) <= DIRT.halfWidth
 }
 
+/** True over a dirt road's last stretch, where it runs back into the highway and can no longer be joined. */
+export const merging = (t: DirtTrack, s: number) => s > t.to - DIRT.mergeLength
+
 /** How fast a track's centre moves sideways, relative to the highway, per metre travelled. */
 export const trackSlope = (t: DirtTrack, s: number) =>
   ((trackLat(t, Math.min(t.to, s + 1)) as number) - (trackLat(t, Math.max(t.from, s - 1)) as number)) / 2
