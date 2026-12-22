@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
-import { planRoadside, ROADSIDE, type Billboard, type Still } from './roadside'
+import { planRoadside, ROADSIDE, type Billboard, type PlacedBoard, type Still } from './roadside'
+import { paintBoard } from './boardPaint'
 import { DIRT, POLE_LAT, ROAD_HALF, RUN, SCENERY, clamp, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, trackSlope, useCourse, type DirtTrack } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import type { ChaseSim, DroppedCrate } from './sim'
@@ -115,7 +116,7 @@ export class ChaseRenderer {
   private treeMinimum = 0
 
   /** Throws if WebGL is not available. */
-  constructor(private host: HTMLElement, sim: ChaseSim, opts: { reducedMotion?: boolean; quality?: QualityLevel } = {}) {
+  constructor(private host: HTMLElement, sim: ChaseSim, opts: { reducedMotion?: boolean; quality?: QualityLevel; placed?: readonly PlacedBoard[] } = {}) {
     this.reducedMotion = !!opts.reducedMotion
     useCourse(sim.course)
     this.jump = sim.jump
@@ -139,7 +140,7 @@ export class ChaseRenderer {
     this.buildSky()
     this.buildWorld()
     this.buildTown(sim)
-    this.buildRoadside(sim)
+    this.buildRoadside(sim, opts.placed ?? [])
 
     this.player = this.buildPlayer(sim.vehicle)
     this.scene.add(this.player.group)
@@ -599,8 +600,8 @@ export class ChaseRenderer {
 
   /* ---------- billboards and stills ---------- */
 
-  private buildRoadside(sim: ChaseSim): void {
-    const plan = planRoadside(sim.course, sim.params.seed, this.jump)
+  private buildRoadside(sim: ChaseSim, placed: readonly PlacedBoard[]): void {
+    const plan = planRoadside(sim.course, sim.params.seed, this.jump, placed)
     const wood = new Builder(), glow = new Builder()
     for (const b of plan.billboards) this.billboard(b, wood)
     for (const st of plan.stills) this.still(st, wood, glow)
@@ -610,40 +611,31 @@ export class ChaseRenderer {
 
   /** A painted board on two tall legs, angled a little towards oncoming drivers. */
   private billboard(b: Billboard, wood: Builder): void {
-    const PAINT = {
-      temperance: { board: '#efe6cf', ink: '#1b1411', rule: '#1b1411' },
-      law: { board: '#d8c79a', ink: '#2a1a12', rule: '#7a1f17' },
-      advert: { board: '#7a1f17', ink: '#f3e3b5', rule: '#f3e3b5' },
-    }[b.style]
     const cv = document.createElement('canvas')
-    cv.width = 768; cv.height = 384
-    const g = cv.getContext('2d')
-    if (g) {
-      g.fillStyle = PAINT.board; g.fillRect(0, 0, 768, 384)
-      // Weathering: a few faint streaks, so it does not look freshly printed.
-      g.globalAlpha = 0.07; g.fillStyle = '#000'
-      for (let i = 0; i < 9; i++) g.fillRect((i * 97 + b.s * 13) % 768, 0, 5 + (i % 3) * 4, 384)
-      g.globalAlpha = 1
-      g.strokeStyle = PAINT.rule; g.lineWidth = 12; g.strokeRect(14, 14, 740, 356)
-      g.fillStyle = PAINT.ink; g.textAlign = 'center'; g.textBaseline = 'middle'
-      const n = b.lines.length
-      const sizes = n === 1 ? [112] : n === 2 ? [96, 60] : [92, 54, 54]
-      const ys = n === 1 ? [192] : n === 2 ? [150, 262] : [112, 210, 290]
-      b.lines.forEach((line, i) => {
-        g.font = `bold ${sizes[i]}px Georgia, "Times New Roman", serif`
-        g.fillText(line, 384, ys[i], 690)
-      })
-    }
+    // Artwork goes up as the sponsor made it. Until it arrives the board stands freshly primed.
+    paintBoard(cv, b.image ? 'temperance' : b.style, b.image ? [] : b.lines, b.s)
     const tex = new THREE.CanvasTexture(cv)
     tex.colorSpace = THREE.SRGBColorSpace
     const W = ROADSIDE.boardHalfWidth * 2, H = W / 2
     const base = ground(b.s, b.lat), cxs = cx(b.s) + b.lat
     // Faces back down the road, turned in slightly so it reads from the driving seat.
-    const yaw = -Math.atan(dcx(b.s)) + b.side * 0.32
+    const yaw = -Math.atan(dcx(b.s)) - b.side * 0.32
     const board = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex }))
     board.position.set(cxs, base + 3.3 + H / 2, -b.s)
     board.rotation.y = yaw
     this.scene.add(board)
+    if (b.image) {
+      const img = new Image()
+      img.onload = () => {
+        const art = new THREE.Texture(img)
+        art.colorSpace = THREE.SRGBColorSpace
+        art.needsUpdate = true
+        board.material.map = art
+        board.material.needsUpdate = true
+        tex.dispose()
+      }
+      img.src = b.image
+    }
     const ax = Math.cos(yaw), az = -Math.sin(yaw)
     wood.box(W + 0.3, H + 0.3, 0.16, 0x2f2622, cxs - az * 0.1, base + 3.3 + H / 2, -b.s - ax * 0.1, yaw)
     for (const k of [-0.36, 0.36]) {

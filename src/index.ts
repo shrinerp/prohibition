@@ -4,6 +4,7 @@ import { gamesRouter } from './routes/games'
 import { adminRouter } from './routes/admin'
 import { pushRouter } from './routes/push'
 import { privacyHtml, smsTermsHtml } from './legal'
+import { billboardImageUrl, billboardLines, isBillboardImageKey, type BillboardRow } from './game/billboards'
 
 export interface Env {
   PROHIBITIONDB: D1Database
@@ -17,6 +18,8 @@ export interface Env {
   CF_ZONE_ID: string
   CF_API_TOKEN: string
   ASSETS: { fetch: (req: Request) => Promise<Response> }
+  /** Sponsors' billboard artwork. */
+  BILLBOARD_IMAGES?: R2Bucket
   EMAIL: {
     send: (options: {
       to: string
@@ -107,6 +110,38 @@ app.get('/api/public/shame', async (c) => {
      LIMIT 50`
   ).bind(seasons, seasons).all()
   return c.json({ success: true, data: { entries: results } })
+})
+
+// The billboards an admin has placed in the driving game. Anyone can play it, so anyone can read
+// them; who paid for each one stays in the admin panel.
+app.get('/api/public/billboards', async (c) => {
+  const { results } = await c.env.PROHIBITIONDB.prepare(
+    `SELECT id, style, line1, line2, line3, image_key FROM billboards WHERE active = 1 ORDER BY id`
+  ).all<Pick<BillboardRow, 'id' | 'style' | 'line1' | 'line2' | 'line3' | 'image_key'>>()
+  c.header('Cache-Control', 'public, max-age=60')
+  return c.json({ success: true, data: { billboards: results.map(r => ({
+    id: r.id, style: r.style, lines: billboardLines(r), image: r.image_key ? billboardImageUrl(r.image_key) : null,
+  })) } })
+})
+
+// A sponsor's artwork, out of the bucket. Every upload gets a name of its own, so a picture at a
+// given address never changes and can be kept by browsers and the CDN for good.
+app.get('/api/public/billboards/image/:name', async (c) => {
+  const key = `boards/${c.req.param('name')}`
+  if (!isBillboardImageKey(key) || !c.env.BILLBOARD_IMAGES) return c.json({ success: false, message: 'Not found' }, 404)
+  const cache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default
+  const hit = await cache?.match(c.req.raw)
+  if (hit) return hit
+  const file = await c.env.BILLBOARD_IMAGES.get(key)
+  if (!file) return c.json({ success: false, message: 'Not found' }, 404)
+  const res = new Response(file.body, { headers: {
+    'Content-Type': file.httpMetadata?.contentType ?? 'application/octet-stream',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'ETag': file.httpEtag,
+  } })
+  if (cache) c.executionCtx.waitUntil(cache.put(c.req.raw, res.clone()))
+  return res
 })
 
 app.route('/api/games', gamesRouter)

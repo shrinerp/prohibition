@@ -3,6 +3,7 @@ import type { Env } from '../index'
 import type { AdminVariables } from '../middleware/adminAuth'
 import { adminAuth } from '../middleware/adminAuth'
 import { sendPushToUser } from '../services/webPush'
+import { BILLBOARD_ARTWORK, billboardImageUrl, billboardLines, checkBillboardImage, validateBillboard, type BillboardRow } from '../game/billboards'
 
 export const adminRouter = new Hono<{ Bindings: Env; Variables: AdminVariables }>()
 
@@ -303,4 +304,80 @@ adminRouter.post('/send-email', async (c) => {
   })
 
   return c.json({ success: true, messageId: result.messageId })
+})
+
+// ── Billboards in the driving game ────────────────────────────────────────────
+const BILLBOARD_COLUMNS = `id, sponsor, style, line1, line2, line3, image_key, active, created_at`
+const billboardJson = (r: BillboardRow) => ({
+  id: r.id, sponsor: r.sponsor, style: r.style, lines: billboardLines(r),
+  imageKey: r.image_key, image: r.image_key ? billboardImageUrl(r.image_key) : null,
+  active: r.active === 1, createdAt: r.created_at,
+})
+
+adminRouter.get('/billboards', async (c) => {
+  const { results } = await c.env.PROHIBITIONDB.prepare(
+    `SELECT ${BILLBOARD_COLUMNS} FROM billboards ORDER BY id DESC`
+  ).all<BillboardRow>()
+  return c.json({ success: true, billboards: results.map(billboardJson) })
+})
+
+// A sponsor's artwork. The picture is the whole request body; the answer is the key to save the
+// board with. Stored under a fresh name every time, so a served picture never changes.
+adminRouter.post('/billboards/image', async (c) => {
+  if (!c.env.BILLBOARD_IMAGES) return c.json({ success: false, message: 'Artwork storage is not set up' }, 503)
+  if (Number(c.req.header('Content-Length') ?? 0) > BILLBOARD_ARTWORK.maxBytes) {
+    return c.json({ success: false, message: 'Artwork must be under 2 MB' }, 413)
+  }
+  const data = new Uint8Array(await c.req.arrayBuffer())
+  const type = c.req.header('Content-Type')
+  const checked = checkBillboardImage(type, data)
+  if (!checked.ok) return c.json({ success: false, message: checked.message }, 400)
+  const key = `boards/${crypto.randomUUID()}.${checked.ext}`
+  await c.env.BILLBOARD_IMAGES.put(key, data, { httpMetadata: { contentType: type!.split(';')[0].trim().toLowerCase() } })
+  return c.json({ success: true, imageKey: key, image: billboardImageUrl(key) })
+})
+
+/** A board with artwork must point at a picture that is really in the bucket. */
+async function artworkMissing(env: Env, key: string | null): Promise<boolean> {
+  if (!key) return false
+  return !env.BILLBOARD_IMAGES || !(await env.BILLBOARD_IMAGES.head(key))
+}
+
+adminRouter.post('/billboards', async (c) => {
+  const checked = validateBillboard(await c.req.json().catch(() => null))
+  if (!checked.ok) return c.json({ success: false, message: checked.message }, 400)
+  const { sponsor, style, lines, imageKey, active } = checked.value
+  if (await artworkMissing(c.env, imageKey)) return c.json({ success: false, message: 'That artwork was not uploaded here' }, 400)
+  await c.env.PROHIBITIONDB.prepare(
+    `INSERT INTO billboards (sponsor, style, line1, line2, line3, image_key, active) VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(sponsor, style, lines[0] ?? null, lines[1] ?? null, lines[2] ?? null, imageKey, active ? 1 : 0).run()
+  return c.json({ success: true })
+})
+
+adminRouter.patch('/billboards/:id', async (c) => {
+  const id = Number(c.req.param('id'))
+  const checked = validateBillboard(await c.req.json().catch(() => null))
+  if (!checked.ok) return c.json({ success: false, message: checked.message }, 400)
+  const { sponsor, style, lines, imageKey, active } = checked.value
+  const before = await c.env.PROHIBITIONDB.prepare(`SELECT image_key FROM billboards WHERE id = ?`)
+    .bind(id).first<{ image_key: string | null }>()
+  if (!before) return c.json({ success: false, message: 'Billboard not found' }, 404)
+  if (imageKey !== before.image_key && await artworkMissing(c.env, imageKey)) {
+    return c.json({ success: false, message: 'That artwork was not uploaded here' }, 400)
+  }
+  await c.env.PROHIBITIONDB.prepare(
+    `UPDATE billboards SET sponsor = ?, style = ?, line1 = ?, line2 = ?, line3 = ?, image_key = ?, active = ? WHERE id = ?`
+  ).bind(sponsor, style, lines[0] ?? null, lines[1] ?? null, lines[2] ?? null, imageKey, active ? 1 : 0, id).run()
+  // Artwork that has been replaced or removed is of no further use to anyone.
+  if (before.image_key && before.image_key !== imageKey) await c.env.BILLBOARD_IMAGES?.delete(before.image_key)
+  return c.json({ success: true })
+})
+
+adminRouter.delete('/billboards/:id', async (c) => {
+  const id = Number(c.req.param('id'))
+  const before = await c.env.PROHIBITIONDB.prepare(`SELECT image_key FROM billboards WHERE id = ?`)
+    .bind(id).first<{ image_key: string | null }>()
+  await c.env.PROHIBITIONDB.prepare(`DELETE FROM billboards WHERE id = ?`).bind(id).run()
+  if (before?.image_key) await c.env.BILLBOARD_IMAGES?.delete(before.image_key)
+  return c.json({ success: true })
 })
