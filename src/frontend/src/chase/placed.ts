@@ -20,14 +20,16 @@ export function readPlacedBoards(json: unknown): PlacedBoard[] {
   const list = (json as { data?: { billboards?: unknown } } | null)?.data?.billboards
   if (!Array.isArray(list)) return []
   const out: PlacedBoard[] = []
-  for (const b of list as { id?: unknown; style?: unknown; lines?: unknown; image?: unknown }[]) {
+  for (const b of list as { id?: unknown; style?: unknown; lines?: unknown; image?: unknown; slot?: unknown }[]) {
     if (!b || typeof b.id !== 'number') continue
     const lines = Array.isArray(b.lines) ? b.lines.filter((l): l is string => typeof l === 'string' && l.trim() !== '').slice(0, 3) : []
     const image = typeof b.image === 'string' && ARTWORK.test(b.image) ? b.image : undefined
     // A board with neither lettering nor artwork would stand blank.
     if (lines.length === 0 && !image) continue
     const style = STYLES.includes(b.style as BoardStyle) ? (b.style as BoardStyle) : 'advert'
-    out.push(image ? { id: b.id, style, lines, image } : { id: b.id, style, lines })
+    const board: PlacedBoard = image ? { id: b.id, style, lines, image } : { id: b.id, style, lines }
+    if (typeof b.slot === 'number' && Number.isInteger(b.slot) && b.slot >= 1 && b.slot <= 20) board.slot = b.slot
+    out.push(board)
   }
   return out
 }

@@ -26,7 +26,14 @@ export interface Billboard {
 }
 
 /** A board an admin has placed, as the server hands it to the game. */
-export interface PlacedBoard { id: number; style: BoardStyle; lines: readonly string[]; image?: string }
+export interface PlacedBoard {
+  id: number
+  style: BoardStyle
+  lines: readonly string[]
+  image?: string
+  /** The spot the admin chose: 1 is the first sign out of town. None means wherever there is room. */
+  slot?: number
+}
 
 export interface Still {
   s: number
@@ -97,9 +104,13 @@ function keepClear(course: Course, jump: boolean): { from: number; to: number; s
  * What stands beside this road. The same course and seed always give the same roadside. `seed`
  * is the chase's own seed, so the fixed road used in matches still shows different boards.
  *
- * Boards an admin has placed go up first, in an order that changes from chase to chase, and the
- * game's own boards fill whatever spots are left. A road has only so many spots, so when more
- * have been placed than fit, each chase shows a different few. Placing boards never moves a spot.
+ * Boards an admin has placed go up first and the game's own fill whatever spots are left. A
+ * board given a spot stands there: spot 1 is the first sign out of town, 2 the next, and so on.
+ * Two boards given the same spot take turns at it, and a board given a spot further along than
+ * this road has room for is not left out: both go wherever there is room, along with the boards
+ * given no spot, in an order that changes from chase to chase. A road has only so many spots, so
+ * when more have been placed than fit, each chase shows a different few. Placing boards never
+ * moves a spot.
  */
 export function planRoadside(course: Course, seed: number, jump: boolean, placed: readonly PlacedBoard[] = []): Roadside {
   const R = rng(((course.seed ?? 1920) * 2654435761 + seed * 40503 + 0x0b0071e) >>> 0)
@@ -115,7 +126,7 @@ export function planRoadside(course: Course, seed: number, jump: boolean, placed
   const first = placed.slice()
   for (let i = first.length - 1; i > 0; i--) { const j = Math.floor(P() * (i + 1)); [first[i], first[j]] = [first[j], first[i]] }
 
-  const billboards: Billboard[] = []
+  const spots: { s: number; side: 1 | -1 }[] = []
   let side: 1 | -1 = R() < 0.5 ? 1 : -1
   for (let at = ROADSIDE.from + R() * 60; at < ROADSIDE.to; at += ROADSIDE.boardEvery * (0.8 + R() * 0.4)) {
     // A spot that has to be kept clear moves the board on to the next free one.
@@ -123,16 +134,25 @@ export function planRoadside(course: Course, seed: number, jump: boolean, placed
     if (at >= ROADSIDE.to) break
     const s = Math.round(at)
     if (!free(s, side, 0)) side = side === 1 ? -1 : 1
-    const n = billboards.length
-    if (n < first.length) {
-      const p = first[n]
-      billboards.push({ s, side, lat: side * ROADSIDE.boardLat, style: p.style, lines: p.lines, placedId: p.id, ...(p.image ? { image: p.image } : {}) })
-    } else {
-      const board = BOARDS[deck[(n - first.length) % deck.length]]
-      billboards.push({ s, side, lat: side * ROADSIDE.boardLat, style: board.style, lines: board.lines })
-    }
+    spots.push({ s, side })
     side = side === 1 ? -1 : 1
   }
+
+  // Who stands where. `first` is in this chase's order, so a contested spot changes hands.
+  const standing: (PlacedBoard | null)[] = spots.map(() => null)
+  const anywhere: PlacedBoard[] = []
+  for (const p of first) {
+    const want = p.slot !== undefined && p.slot >= 1 && p.slot <= spots.length ? p.slot - 1 : -1
+    if (want >= 0 && !standing[want]) standing[want] = p
+    else anywhere.push(p)
+  }
+  let own = 0
+  const billboards: Billboard[] = spots.map(({ s, side }, i) => {
+    const p = standing[i] ?? anywhere.shift()
+    if (p) return { s, side, lat: side * ROADSIDE.boardLat, style: p.style, lines: p.lines, placedId: p.id, ...(p.image ? { image: p.image } : {}) }
+    const board = BOARDS[deck[own++ % deck.length]]
+    return { s, side, lat: side * ROADSIDE.boardLat, style: board.style, lines: board.lines }
+  })
 
   const stills: Still[] = []
   for (let tries = 0; tries < 40 && stills.length < ROADSIDE.stills; tries++) {
