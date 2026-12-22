@@ -43,6 +43,7 @@ npx wrangler d1 execute prohibition --remote --command "ALTER TABLE ..."
 | `characters.ts` | 10 character classes, modifier chain (heat, movement, cargo, production, bribe duration) |
 | `movement.ts` | Vehicle specs (`VEHICLES`, `VEHICLE_PRICES`), movement resolution, road traversal |
 | `police.ts` | Encounter roll, submit/bribe/run resolution, heat calculation, spot bribe cost |
+| `chase.ts` | Getaway chase rules: `CHASE` constants, speed formulas, `validateChaseResult`, `resolveRunChase` (chase result or dice fallback) |
 | `production.ts` | `DISTILLERY_TIERS` (tier 1–5: output 4/8/14/22/34, costs 200/500/1k/2k/4k) |
 | `mapEngine.ts` | K-nearest road generation, connectivity repair, Dijkstra pathfinding |
 
@@ -59,11 +60,21 @@ npx wrangler d1 execute prohibition --remote --command "ALTER TABLE ..."
 **Turn engine flow** (`POST /:id/turn`):
 1. Verify it's the player's turn (`turn_order === current_player_index`)
 2. Loop through submitted actions array (move, buy, sell, pickup, claim_city, upgrade_still, upgrade_vehicle, bribe_official, police_resolve, stay, skip)
-3. Police encounters are two-phase: move sets `pending_police_encounter` and returns early; next request must be `police_resolve`
+3. Police encounters are two-phase: move sets `pending_police_encounter` and returns early; next request must be `police_resolve` (optionally preceded by `chase_start` — see **Getaway chase**)
 4. After all actions: advance `current_player_index`, auto-skip NPC slots
 5. On season rollover (`nextIndex === 0`): run distillery production via batch INSERT, regenerate market prices, expire bribes
 
 **Cargo capacity** — always look up `VEHICLES[playerRow.vehicle].cargoSlots` from `movement.ts`; never hardcode 8
+
+**Getaway chase** — a player who chooses Run at a police stop can drive a mini-game instead of rolling 2d6:
+- Each player encounter carries a server-made `chaseSeed`; the encounter payload exposes it as `policeEncounter.chase = { seed, vehicleType, cargoUnits, started }`. NPCs never chase; they always roll
+- `chase_start` (sent alone, before the drive) stamps `chaseStartedAt` on the encounter. It is the one start allowed: once `started` is true the client no longer offers the drive, only Submit, Bribe or the dice
+- The client runs the chase (`src/frontend/src/chase/`, drawn by `GetawayChase.tsx`) and sends `{ type: 'police_resolve', choice: 'run', chase: { seed, escaped, cargoKept, cargoDumped, cargoSmashed, seconds } }`. Omit `chase` to roll the dice
+- The chase result is **final** — the server does not re-run the drive. `validateChaseResult` only checks that it is plausible: right seed, `chase_start` was sent, cargo adds up to what the vehicle held, `seconds` no shorter than the vehicle's fastest possible run and no longer than `CHASE.maxSeconds`, and the result arrived between `seconds − 3` and `seconds + 45` after the start
+- **Plausibility fallback:** an implausible result is not an error. `resolveRunChase` ignores it and uses the 2d6 roll instead, with no cargo removed; the response says so in `chaseOutcome.decidedBy` (`'chase'` or `'dice'`)
+- An accepted result uses the same jail term and caught heat as the dice (`resolveRun`), but an escape adds `CHASE.escapeHeat` (+10, against +5 on the dice). It also removes `cargoDumped + cargoSmashed` units from the stopped vehicle (`planCrateRemoval`, alphabetical by alcohol type)
+- `src/frontend/src/chase/constants.ts` duplicates the numbers in `src/game/chase.ts`; `tests/chaseSim.test.ts` fails if they drift
+- Difficulty is tuned, not guessed: read `docs/chase-balance.md` before changing `CHASE` or the frontend-only `CHASE_SIM`, and re-run `tests/chaseBalance.test.ts` after
 
 **City claiming** — on `claim_city`: delete prior owner's distillery, insert Tier-1 distillery for new owner; season rollover picks it up automatically
 
