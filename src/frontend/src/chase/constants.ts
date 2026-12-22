@@ -31,6 +31,8 @@ export const CHASE = {
   fullLoadPenalty: 0.18,
   policeSpeedShare: 0.84,
   policeSharePerHeat: 0.0015,
+  policeMinSpeed: 22.8,
+  policeMinSpeedPerHeat: 0,
   escapeHeat: 10,
   maxSeconds: 600,
   startGraceSeconds: 45,
@@ -63,6 +65,11 @@ export const CHASE_SIM = {
   /** Police further back than this speed up to close the gap, so they are always on the player's tail. */
   catchUpGap: 12,
   catchUpBoost: 6,
+  /** How much faster than the player a police car may be closing: a base, plus this much per metre still to go. */
+  copApproachBase: 1.5,
+  copApproachPerMetre: 0.8,
+  /** How far under the player's speed a police car drops to fall back once it has got ahead, m/s. */
+  copDropBack: 4,
   /** How hard a bend pushes the car outward. High enough that an unsteered car leaves the road. */
   curvePush: 3,
   /** How many seconds ahead police watch for traffic to steer around. */
@@ -108,7 +115,8 @@ export function chasePoliceSpeed(heat: number, vehicleId: string): number {
   const h = Math.max(0, Math.min(100, heat))
   const vehicle = CHASE_VEHICLES[vehicleId]
   const empty = CHASE.baseSpeed * Math.pow(vehicle ? vehicle.movementMultiplier : 1, CHASE.speedExponent)
-  return empty * (CHASE.policeSpeedShare + h * CHASE.policeSharePerHeat)
+  const matched = empty * (CHASE.policeSpeedShare + h * CHASE.policeSharePerHeat)
+  return Math.max(matched, CHASE.policeMinSpeed + h * CHASE.policeMinSpeedPerHeat)
 }
 
 export function chasePoliceCount(heat: number): number {

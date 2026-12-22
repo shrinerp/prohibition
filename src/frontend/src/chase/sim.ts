@@ -224,7 +224,11 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     } else {
       let target = sim.copTop
       if (gap > T.catchUpGap) target = Math.max(sim.copTop, P.v + T.catchUpBoost)   // catch up when left far behind
+      // Brake on the way in, so a fast police car arrives alongside instead of sailing past,
+      // and drop back if it does get ahead.
+      target = Math.min(target, P.v + T.copApproachBase + Math.max(0, gap) * T.copApproachPerMetre)
       if (gap < 0.5) target = Math.min(target, P.v)          // hold alongside rather than overtake
+      if (gap < -1.5) target = Math.max(0, P.v - T.copDropBack)
       c.v += clamp(target - c.v, -16 * dt, 6 * dt)
       let wantLat = gap < 30 ? P.lat + c.slot : c.lat
       // Steer around traffic. Oncoming cars close much faster than ones going the same way, so

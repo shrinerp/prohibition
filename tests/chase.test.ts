@@ -56,12 +56,15 @@ describe('police chase helpers', () => {
     expect(chasePoliceSpeed(250, 'workhorse')).toBe(chasePoliceSpeed(100, 'workhorse'))
   })
 
-  it('police are matched to the vehicle: always slower than it empty, by the same share for every vehicle', () => {
+  it('police are matched to the vehicle: always slower than it empty, by the same share unless the minimum applies', () => {
     for (const heat of [0, 50, 100]) {
-      const shares = Object.keys(VEHICLES).map(id => chasePoliceSpeed(heat, id) / chaseTopSpeed(id, 0))
-      for (const share of shares) {
-        expect(share).toBeLessThan(1)
-        expect(share).toBeCloseTo(shares[0], 9)
+      const matched = CHASE.policeSpeedShare + heat * CHASE.policeSharePerHeat
+      for (const id of Object.keys(VEHICLES)) {
+        const share = chasePoliceSpeed(heat, id) / chaseTopSpeed(id, 0)
+        // Slower than the vehicle empty, so a driver with nothing left to throw can still get away.
+        expect(share, `${id} at heat ${heat}`).toBeLessThan(1)
+        if (chasePoliceSpeed(heat, id) > CHASE.policeMinSpeed) expect(share).toBeCloseTo(matched, 9)
+        else expect(share).toBeGreaterThanOrEqual(matched)
       }
     }
   })
@@ -71,10 +74,20 @@ describe('police chase helpers', () => {
       const full = chaseTopSpeed(id, VEHICLES[id].cargoSlots)
       const half = chaseTopSpeed(id, VEHICLES[id].cargoSlots / 2)
       expect(chasePoliceSpeed(0, id)).toBeGreaterThan(full)
-      // ...but only just at zero heat: a half load is still faster than them there.
-      expect(chasePoliceSpeed(0, id)).toBeLessThan(half)
       expect(chasePoliceSpeed(50, id)).toBeGreaterThan(half)
+      // ...but only just at zero heat, for a vehicle the minimum does not reach: half a load is still faster.
+      if (chasePoliceSpeed(0, id) > CHASE.policeMinSpeed) expect(chasePoliceSpeed(0, id)).toBeLessThan(half)
     }
+  })
+
+  it('police do not slow down for a truck: well clear of it loaded at any heat, never faster than it empty', () => {
+    const full = chaseTopSpeed('truck', VEHICLES.truck.cargoSlots)
+    for (const heat of [0, 30, 60, 100]) {
+      expect(chasePoliceSpeed(heat, 'truck')).toBeGreaterThan(full * 1.15)
+      expect(chasePoliceSpeed(heat, 'truck')).toBeLessThan(chaseTopSpeed('truck', 0))
+    }
+    // The minimum leaves every other vehicle as it was.
+    for (const id of ['workhorse', 'roadster', 'whiskey_runner']) expect(chasePoliceSpeed(10, id)).toBeGreaterThan(CHASE.policeMinSpeed)
   })
 
   it('treats an unknown vehicle as a standard one', () => {

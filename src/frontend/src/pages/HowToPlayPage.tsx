@@ -368,7 +368,7 @@ export default function HowToPlayPage() {
                 ['Caught',   'A police car that stays on your bumper fills the "On your bumper" meter. When it is full, you are caught. Pull away and it drains, but slowly — two crashes close together are usually the end.'],
                 ['Crashes',  'Hitting a tree, a pole or another car slows you right down and smashes one crate. Bends push the car outward, and off the road you lose more than half your speed — the police follow you there.'],
                 ['Police',   'They stay right behind you, steer around traffic, and their cars are matched to yours, so a faster vehicle is not an easier escape. More heat means faster police and more of them: one car below 35 heat, two below 70, three at 70 and above.'],
-                ['Your load','A full load costs nearly a fifth of your top speed, and the police are always a little faster than a fully loaded vehicle. Dumping crates is how you get away: the more heat, the more you have to throw.'],
+                ['Your load','A full load costs nearly a fifth of your top speed, and the police are always a little faster than a fully loaded vehicle — a good deal faster than a loaded truck, which they do not slow down for. Dumping crates is how you get away: the more heat, the more you have to throw.'],
                 ['Traffic',  'Bigger cities put more traffic on the road. Police can crash into it too.'],
               ].map(([term, desc]) => (
                 <div key={term} className="flex gap-3 text-xs">
