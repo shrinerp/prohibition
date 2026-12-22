@@ -72,8 +72,9 @@ npx wrangler d1 execute prohibition --remote --command "ALTER TABLE ..."
 - The client runs the chase (`src/frontend/src/chase/`, drawn by `GetawayChase.tsx`) and sends `{ type: 'police_resolve', choice: 'run', chase: { seed, escaped, cargoKept, cargoDumped, cargoSmashed, seconds } }`. Omit `chase` to roll the dice
 - The chase result is **final** — the server does not re-run the drive. `validateChaseResult` only checks that it is plausible: right seed, `chase_start` was sent, cargo adds up to what the vehicle held, `seconds` no shorter than the vehicle's fastest possible run and no longer than `CHASE.maxSeconds`, and the result arrived between `seconds − 3` and `seconds + 45` after the start
 - **Plausibility fallback:** an implausible result is not an error. `resolveRunChase` ignores it and uses the 2d6 roll instead, with no cargo removed; the response says so in `chaseOutcome.decidedBy` (`'chase'` or `'dice'`)
-- An accepted result uses the same escape/caught outcomes as the dice (`resolveRun`), and also removes `cargoDumped + cargoSmashed` units from the stopped vehicle (`planCrateRemoval`, alphabetical by alcohol type)
+- An accepted result uses the same jail term and caught heat as the dice (`resolveRun`), but an escape adds `CHASE.escapeHeat` (+10, against +5 on the dice). It also removes `cargoDumped + cargoSmashed` units from the stopped vehicle (`planCrateRemoval`, alphabetical by alcohol type)
 - `src/frontend/src/chase/constants.ts` duplicates the numbers in `src/game/chase.ts`; `tests/chaseSim.test.ts` fails if they drift
+- Difficulty is tuned, not guessed: read `docs/chase-balance.md` before changing `CHASE` or the frontend-only `CHASE_SIM`, and re-run `tests/chaseBalance.test.ts` after
 
 **City claiming** — on `claim_city`: delete prior owner's distillery, insert Tier-1 distillery for new owner; season rollover picks it up automatically
 

@@ -316,7 +316,8 @@ export default function HowToPlayPage() {
               {[
                 ['+5–15',  'Moving through cities (road travel)'],
                 ['+15',   'Stealing inventory from a rival'],
-                ['+5',    'Running from a police stop and getting away'],
+                ['+5',    'Running from a police stop and getting away on the dice'],
+                ['+10',   'Running from a police stop and getting away by driving'],
                 ['+25',   'Running from a police stop and getting caught'],
                 ['varies','Passive heat from high-tier stills each season'],
               ].map(([amount, action]) => (
@@ -342,7 +343,7 @@ export default function HowToPlayPage() {
               ))}
             </div>
             <Rule>
-              <strong className="text-stone-200">Making a run for it.</strong> You choose how the run is decided. Either way, getting away adds <strong className="text-stone-200">+5 heat</strong>, and getting caught means <strong className="text-stone-200">2 seasons in jail and +25 heat</strong>.
+              <strong className="text-stone-200">Making a run for it.</strong> You choose how the run is decided. Getting away adds <strong className="text-stone-200">+10 heat</strong> if you drive and <strong className="text-stone-200">+5</strong> on the dice. Either way, getting caught means <strong className="text-stone-200">2 seasons in jail and +25 heat</strong>.
             </Rule>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="bg-stone-900 border border-stone-700 rounded-lg p-3">
@@ -364,10 +365,10 @@ export default function HowToPlayPage() {
                 ['Steer',    'Arrow keys or A / D. On a phone, hold the left or right side of the screen. The car accelerates by itself.'],
                 ['Brake',    'Down arrow or S.'],
                 ['Dump',     'Space, or the "Dump a crate" button, throws a crate off the back. A lighter car is faster, and a police car that hits the crate is knocked out of the chase for a few seconds.'],
-                ['Caught',   'A police car that stays on your bumper fills the "On your bumper" meter. When it is full, you are caught. Pull away and it drains.'],
-                ['Crashes',  'Hitting a tree, a pole or another car slows you right down and smashes one crate. Leaving the road also slows you.'],
-                ['Police',   'More heat means faster police and more of them: one car below 35 heat, two below 70, three at 70 and above.'],
-                ['Your car', 'A faster vehicle has a higher top speed. A full load slows it, which is why dumping helps.'],
+                ['Caught',   'A police car that stays on your bumper fills the "On your bumper" meter. When it is full, you are caught. Pull away and it drains, but slowly — two crashes close together are usually the end.'],
+                ['Crashes',  'Hitting a tree, a pole or another car slows you right down and smashes one crate. Bends push the car outward, and off the road you lose more than half your speed — the police follow you there.'],
+                ['Police',   'They stay right behind you, and their cars are matched to yours, so a faster vehicle is not an easier escape. More heat means faster police and more of them: one car below 35 heat, two below 70, three at 70 and above.'],
+                ['Your load','A full load costs nearly a fifth of your top speed, and above low heat the police are faster than a fully loaded vehicle. Dumping crates is how you get away: the more heat, the more you have to throw.'],
                 ['Traffic',  'Bigger cities put more traffic on the road. Police can crash into it too.'],
               ].map(([term, desc]) => (
                 <div key={term} className="flex gap-3 text-xs">
