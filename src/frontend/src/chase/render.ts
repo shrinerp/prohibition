@@ -6,6 +6,7 @@ import { DIRT, LAT_LIMIT, POLE_LAT, ROADBLOCK_ROOM, ROAD_HALF, RUN, SCENERY, cla
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import { BLOCK } from './roadblock'
 import { FRONT_REACH, planFarm, planTownBuilding, type Building, type TownKind } from './buildings'
+import { DETAIL_METRES, DETAIL_SIZE, detailPixels, type DetailKind } from './textures'
 import { planJalopy, playerExtras, type Part } from './jalopy'
 import { FIELD_LATS, fieldKind, planGroundCover, type CoverItem } from './groundcover'
 import type { ChaseSim, DroppedCrate } from './sim'
@@ -89,6 +90,9 @@ export class ChaseRenderer {
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(62, 1, 0.5, 900)
   private body = new THREE.MeshLambertMaterial({ vertexColors: true })
+  /** Walls and roofs: the same as `body`, with boards and courses in place of grime. */
+  private walls = new THREE.MeshLambertMaterial({ vertexColors: true })
+  private details = new Map<DetailKind, THREE.DataTexture>()
   private glow = new THREE.MeshBasicMaterial({ vertexColors: true })
   private shadowMat = new THREE.MeshBasicMaterial({
     color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false,
@@ -133,6 +137,8 @@ export class ChaseRenderer {
     this.jump = sim.jump
     if (opts.quality) this.pixelRatioCap = opts.quality.pixelRatioCap
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
+    this.textured(this.body, 'grime')
+    this.textured(this.walls, 'siding')
     this.canvas = this.renderer.domElement
     this.canvas.style.display = 'block'
     this.canvas.style.width = '100%'
@@ -285,11 +291,51 @@ export class ChaseRenderer {
       if (map) map.dispose()
       m.dispose()
     })
+    this.details.forEach(t => t.dispose())
+    this.details.clear()
     this.shadowGeo.dispose()
     this.crates.clear()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.canvas.remove()
+  }
+
+  /* ---------- surface detail ---------- */
+
+  /**
+   * Give a material a grain. The pattern is laid flat on whichever way a face points (floor, or
+   * either wall), measured in the mesh's own metres, and multiplied over the colour already there.
+   * Mid-grey in the pattern leaves the colour alone.
+   */
+  private textured<T extends THREE.Material>(material: T, kind: DetailKind): T {
+    let tex = this.details.get(kind)
+    if (!tex) {
+      tex = new THREE.DataTexture(detailPixels(kind), DETAIL_SIZE, DETAIL_SIZE, THREE.RGBAFormat)
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+      tex.magFilter = THREE.LinearFilter
+      tex.minFilter = THREE.LinearMipmapLinearFilter
+      tex.generateMipmaps = true
+      tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy())
+      tex.needsUpdate = true
+      this.details.set(kind, tex)
+    }
+    const map = tex, scale = 1 / DETAIL_METRES[kind]
+    material.onBeforeCompile = shader => {
+      shader.uniforms.uDetail = { value: map }
+      shader.uniforms.uDetailScale = { value: scale }
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying highp vec3 vDetailPos;\nvarying vec3 vDetailNrm;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetailPos = position;\nvDetailNrm = normal;')
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform float uDetailScale;\nvarying highp vec3 vDetailPos;\nvarying vec3 vDetailNrm;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          vec3 dn = abs(vDetailNrm);
+          vec2 duv = dn.y >= dn.x && dn.y >= dn.z ? vDetailPos.xz : (dn.x > dn.z ? vDetailPos.zy : vDetailPos.xy);
+          diffuseColor.rgb *= texture2D(uDetail, duv * uDetailScale).rgb * 2.0;`)
+    }
+    material.customProgramCacheKey = () => `detail-${kind}`
+    material.needsUpdate = true
+    return material
   }
 
   /* ---------- placement ---------- */
@@ -418,7 +464,7 @@ export class ChaseRenderer {
         land.quad(grid[r][c], grid[r][c + 1], grid[r + 1][c], grid[r + 1][c + 1], shade(base), shade(base))
       }
     }
-    this.scene.add(land.mesh(this.body))
+    this.scene.add(land.mesh(this.textured(new THREE.MeshLambertMaterial({ vertexColors: true }), 'ground')))
     // Small things have to stand on the land as drawn, so read the height back off the same grid.
     this.landY = (s, lat) => {
       const fr = clamp((s - S0) / STEP, 0, rows - 0.001), r = Math.floor(fr), tr = fr - r
@@ -430,7 +476,7 @@ export class ChaseRenderer {
       return near + (far - near) * tr
     }
 
-    const roadMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+    const roadMat = this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'asphalt')
     const dashMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
     const road = new Builder(), dash = new Builder()
     const RA = new THREE.Color(0x4f4239), RB = new THREE.Color(0x574a40), DC = new THREE.Color(0xe6d3a3)
@@ -475,7 +521,7 @@ export class ChaseRenderer {
     const coneG = flat(new THREE.ConeGeometry(1.8, 5.4, 6)); coneG.translate(0, 4.3, 0)
     const trunkG = flat(new THREE.CylinderGeometry(0.22, 0.32, 1.9, 5)); trunkG.translate(0, 0.95, 0)
     const n = SCENERY.trees.length
-    const cones = new THREE.InstancedMesh(coneG, new THREE.MeshLambertMaterial({ color: 0xffffff }), n)
+    const cones = new THREE.InstancedMesh(coneG, this.textured(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'foliage'), n)
     const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: 0x4a3526 }), n)
     const dummy = new THREE.Object3D(), tint = new THREE.Color()
     // Nearest to the road first, so lowering the drawn count drops far-off trees
@@ -516,16 +562,17 @@ export class ChaseRenderer {
       props.box(0.14, 1.0, 0.14, 0x4a382b, p.x, p.y + 0.5, p.z)
     }
     // Farms: a barn, and sometimes a house and a crib with it. No two the same.
-    const farmLit = new Builder()
+    const farms = new Builder(), farmLit = new Builder()
     for (let i = 0; i < 9; i++) {
       const s = 470 + i * 95 + R() * 40, side = i % 2 ? 1 : -1, lat = side * (30 + R() * 38)
       const ry = R() * 1.2 + (side < 0 ? Math.PI : 0)
       for (const { building, dx, dz } of planFarm((course.scenerySeed + i * 7919) >>> 0)) {
         const ox = dx * Math.cos(ry) + dz * Math.sin(ry), oz = -dx * Math.sin(ry) + dz * Math.cos(ry)
         const fs = s - oz, fl = lat + ox
-        this.addBuilding(props, farmLit, building, cx(s) + fl, this.landY(fs, fl) - 0.3, -fs, ry)
+        this.addBuilding(farms, farmLit, building, cx(s) + fl, this.landY(fs, fl) - 0.3, -fs, ry)
       }
     }
+    if (!farms.empty) this.scene.add(farms.mesh(this.walls))
     if (!farmLit.empty) this.scene.add(farmLit.mesh(this.glow))
     for (const side of [-1, 1]) {
       const p = onRoad(RUN, side * 6.9)
@@ -643,7 +690,7 @@ export class ChaseRenderer {
         this.scene.add(mesh)
       }
     }
-    const lit = new THREE.MeshLambertMaterial({ color: 0xffffff })
+    const lit = this.textured(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'foliage')
     const blades = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })
 
     // A tuft: four blades leaning out from one root.
@@ -755,7 +802,7 @@ export class ChaseRenderer {
       if (B.open > 0) dirt.quad(near[0], near[1], far[0], far[1], i % 2 ? DA : DB)
       else dirt.quad(near[1], near[0], far[1], far[0], i % 2 ? DA : DB)
     }
-    this.scene.add(dirt.mesh(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })))
+    this.scene.add(dirt.mesh(this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'ground')))
 
     // The officer: dark coat, cap, one arm up with a red lantern.
     const man = new Builder()
@@ -1002,7 +1049,7 @@ export class ChaseRenderer {
       const lat = side * (LAT_LIMIT + 0.6 + FRONT_REACH + plan.halfDepth + R() * 2.2)
       this.addBuilding(b, lit, plan, cx(s) + lat, hy(s) - 0.1, -s, side > 0 ? 0 : Math.PI)
     }
-    this.scene.add(b.mesh(this.body))
+    this.scene.add(b.mesh(this.walls))
     if (!lit.empty) this.scene.add(lit.mesh(this.glow))
   }
 
