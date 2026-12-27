@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { paintBoard } from '../chase/boardPaint'
 import type { BoardStyle } from '../chase/roadside'
+import { billboardFormMissing } from './adminBillboardForm'
 
 /**
  * Kept in step by hand with BILLBOARD_LIMITS and BILLBOARD_ARTWORK in src/game/billboards.ts.
@@ -179,10 +180,11 @@ export default function AdminBillboards() {
   })
 
   const art = draft.fileUrl ?? draft.image
-  const ready = draft.kind === 'artwork'
-    ? !!art
-    : draft.lines.some(l => l.trim()) && !draft.lines.some(l => l.trim().length > MAX_LINE)
-  const canSave = !saving && !!draft.sponsor.trim() && ready
+  /** What is still needed before the board can be placed; empty when it is ready. */
+  const missing = billboardFormMissing({ kind: draft.kind, sponsor: draft.sponsor, lines: draft.lines, hasArtwork: !!art, maxLine: MAX_LINE })
+  const canSave = !saving && !missing
+  /** The rest is filled in and only the sponsor's name is holding things up. */
+  const sponsorWanted = !draft.sponsor.trim() && /sponsor/i.test(missing)
   const live = boards?.filter(b => b.active).length ?? 0
   /** Other boards showing at the spot being chosen. */
   const sharing = draft.slot ? (boards ?? []).filter(b => b.active && b.slot === draft.slot && b.id !== draft.id) : []
@@ -225,8 +227,9 @@ export default function AdminBillboards() {
         <div className="space-y-3">
           <h2 className="text-amber-400 font-bold">{draft.id === null ? 'Place a billboard' : 'Edit billboard'}</h2>
           <label className="block text-xs text-stone-400 space-y-1">
-            <span>Sponsor (for your records — players never see this)</span>
-            <input className={input} value={draft.sponsor} maxLength={80}
+            <span>Sponsor <span className="text-amber-400">(required)</span> — for your records; players never see this</span>
+            <input className={`${input} ${sponsorWanted ? 'border-amber-500 ring-1 ring-amber-500' : ''}`} value={draft.sponsor} maxLength={80}
+              required aria-required="true" aria-invalid={sponsorWanted} aria-describedby={sponsorWanted ? 'billboard-missing' : undefined}
               onChange={e => setDraft(d => ({ ...d, sponsor: e.target.value }))} />
           </label>
           <div className="flex gap-2" role="group" aria-label="What goes on the board">
@@ -287,7 +290,7 @@ export default function AdminBillboards() {
           </label>
           {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
           <div className="flex gap-2">
-            <button onClick={save} disabled={!canSave}
+            <button onClick={save} disabled={!canSave} aria-describedby={missing ? 'billboard-missing' : undefined}
               className="px-4 py-2 text-sm font-bold bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-stone-950 rounded transition">
               {saving ? 'Saving…' : draft.id === null ? 'Place billboard' : 'Save changes'}
             </button>
@@ -297,6 +300,7 @@ export default function AdminBillboards() {
               </button>
             )}
           </div>
+          {missing && !saving && <p id="billboard-missing" className="text-sm text-amber-400">{missing} to {draft.id === null ? 'place this board' : 'save'}.</p>}
         </div>
         <div className="space-y-2">
           <p className="text-xs text-stone-500 uppercase tracking-widest">As it will stand</p>
