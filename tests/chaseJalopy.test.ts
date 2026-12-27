@@ -68,3 +68,35 @@ describe('jalopies', () => {
     expect(playerExtras('zeppelin')).toEqual(playerExtras('workhorse'))
   })
 })
+
+describe('police cars', () => {
+  it('are all the same, and fit the space a car takes up', async () => {
+    const { policeCarParts, POLICE_LAMP, JALOPY_FOOTPRINT } = await import('../src/frontend/src/chase/jalopy')
+    const parts = policeCarParts()
+    expect(policeCarParts()).toEqual(parts)
+    for (const p of parts) {
+      expect([p.w, p.h, p.d, p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
+      const halfX = p.shape === 'wheel' ? (p.ry ? p.h : p.w / 2) : p.w / 2
+      const halfZ = p.shape === 'box' ? p.d / 2 : p.shape === 'wheel' ? (p.ry ? p.w / 2 : p.h) : p.w / 2
+      expect(Math.abs(p.x) + halfX, JSON.stringify(p)).toBeLessThanOrEqual(JALOPY_FOOTPRINT.halfWid)
+      expect(Math.abs(p.z) + halfZ, JSON.stringify(p)).toBeLessThanOrEqual(JALOPY_FOOTPRINT.halfLen + 0.02)
+      expect(p.y, JSON.stringify(p)).toBeLessThan(POLICE_LAMP.y)
+    }
+  })
+
+  it('look like the law: black with white doors on both sides, lamps lit front and back, four wheels and a spare', async () => {
+    const { policeCarParts } = await import('../src/frontend/src/chase/jalopy')
+    const parts = policeCarParts()
+    const doors = parts.filter(p => p.color === 0xe9e2cf && p.h === 0.5)
+    expect(doors.filter(p => p.x < 0)).toHaveLength(2)
+    expect(doors.filter(p => p.x > 0)).toHaveLength(2)
+    const lit = parts.filter(p => p.glow)
+    expect(lit.filter(p => p.z < -1.5).length).toBeGreaterThanOrEqual(2)
+    expect(lit.filter(p => p.z > 1.5).length).toBe(2)
+    expect(parts.filter(p => p.shape === 'wheel' && p.h === 0.45)).toHaveLength(4)
+    expect(parts.filter(p => p.shape === 'wheel' && p.ry)).toHaveLength(1)
+    // Symmetrical but for the spotlight and the siren.
+    const lop = parts.filter(p => p.x !== 0 && !parts.some(q => q !== p && q.x === -p.x && q.y === p.y && q.z === p.z))
+    expect(lop.length).toBeLessThanOrEqual(4)
+  })
+})

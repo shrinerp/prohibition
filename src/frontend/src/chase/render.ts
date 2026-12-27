@@ -9,7 +9,7 @@ import { FRONT_REACH, planFarm, planTownBuilding, type Building, type TownKind }
 import { DETAIL_METRES, DETAIL_SIZE, detailPixels, type DetailKind } from './textures'
 import { SMOKE, puffAt, puffPixels, type Puff } from './smoke'
 import { treeLook, treeShape } from './treeshapes'
-import { planJalopy, playerExtras, type Part } from './jalopy'
+import { POLICE_LAMP, policeCarParts, planJalopy, playerExtras, type Part } from './jalopy'
 import { FIELD_LATS, fieldKind, planGroundCover, type CoverItem } from './groundcover'
 import type { ChaseSim, DroppedCrate } from './sim'
 import type { QualityLevel } from './quality'
@@ -84,7 +84,7 @@ class Builder {
 }
 
 interface PlayerCar { group: THREE.Group; crates: THREE.Mesh[]; lean: number }
-interface PoliceCar { group: THREE.Group; lamp: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial> }
+interface PoliceCar { group: THREE.Group; lamp: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> }
 
 export class ChaseRenderer {
   readonly canvas: HTMLCanvasElement
@@ -165,7 +165,7 @@ export class ChaseRenderer {
     this.player = this.buildPlayer(sim.vehicle)
     this.scene.add(this.player.group)
     for (let i = 0; i < sim.cops.length; i++) {
-      const car = this.buildSedan(0x17161b, true) as PoliceCar
+      const car = this.buildPolice() as PoliceCar
       this.cops.push(car)
       this.scene.add(car.group)
     }
@@ -791,7 +791,7 @@ export class ChaseRenderer {
     const B = sim.block
     if (!B) return
     for (const side of [-1, 1] as const) {
-      const car = this.buildSedan(0x17161b, true) as PoliceCar
+      const car = this.buildPolice() as PoliceCar
       this.blockCars.push({ car, side })
       this.scene.add(car.group)
     }
@@ -1142,7 +1142,7 @@ export class ChaseRenderer {
   private addParts(b: Builder, lights: Builder, parts: readonly Part[]): void {
     for (const p of parts) {
       const to = p.glow ? lights : b
-      if (p.shape === 'wheel') to.add(new THREE.CylinderGeometry(p.h, p.h, p.w, 10), p.color, p.x, p.y, p.z, 0, 0, Math.PI / 2)
+      if (p.shape === 'wheel') to.add(new THREE.CylinderGeometry(p.h, p.h, p.w, 10), p.color, p.x, p.y, p.z, 0, p.ry ?? 0, Math.PI / 2)
       else if (p.shape === 'pipe') to.add(new THREE.CylinderGeometry(p.w / 2, p.w / 2, p.h, 8), p.color, p.x, p.y, p.z, 0, 0, p.rz ?? 0)
       else to.add(new THREE.BoxGeometry(p.w, p.h, p.d), p.color, p.x, p.y, p.z, 0, p.ry ?? 0, p.rz ?? 0)
     }
@@ -1156,27 +1156,14 @@ export class ChaseRenderer {
     return this.finishCar(b, gl, 1.9, 0.85, plan.sag)
   }
 
-  private buildSedan(color: number, police: boolean): { group: THREE.Group; lamp: PoliceCar['lamp'] | null } {
+  /** A police car. Every one is the same; only the lamp on the roof is its own, so it can flash. */
+  private buildPolice(): { group: THREE.Group; lamp: PoliceCar['lamp'] } {
     const b = new Builder(), gl = new Builder()
-    b.box(1.5, 0.22, 3.7, DARK, 0, 0.6, 0)
-      .box(0.95, 0.55, 1.15, color, 0, 1.0, -1.15)
-      .box(0.95, 0.65, 0.08, BRASS, 0, 1.02, -1.76)
-      .box(1.5, 0.65, 1.7, color, 0, 1.03, 0.35)
-      .box(1.4, 0.5, 1.6, GLASS, 0, 1.6, 0.35)
-      .box(1.6, 0.1, 1.8, DARK, 0, 1.9, 0.35)
-      .box(1.3, 0.45, 0.5, color, 0, 0.95, 1.5)
-      .box(0.32, 0.08, 1.0, DARK, -0.86, 0.94, -1.15).box(0.32, 0.08, 1.0, DARK, 0.86, 0.94, -1.15)
-      .wheel(-0.86, 0.45, -1.15).wheel(0.86, 0.45, -1.15).wheel(-0.86, 0.45, 1.2).wheel(0.86, 0.45, 1.2)
-    if (police) b.box(0.05, 0.5, 1.1, 0xe9e2cf, -0.76, 1.05, 0.3).box(0.05, 0.5, 1.1, 0xe9e2cf, 0.76, 1.05, 0.3)
-    gl.box(0.2, 0.2, 0.1, 0xffe9a8, -0.62, 1.05, -1.72).box(0.2, 0.2, 0.1, 0xffe9a8, 0.62, 1.05, -1.72)
-      .box(0.16, 0.12, 0.06, 0xc4321f, -0.55, 0.95, 1.77).box(0.16, 0.12, 0.06, 0xc4321f, 0.55, 0.95, 1.77)
-    const group = this.finishCar(b, gl, 1.9, 0.85)
-    let lamp: PoliceCar['lamp'] | null = null
-    if (police) {
-      lamp = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.26, 0.3), new THREE.MeshBasicMaterial({ color: 0xff3b2a }))
-      lamp.position.set(0, 2.08, 0.1)
-      group.add(lamp)
-    }
+    this.addParts(b, gl, policeCarParts())
+    const group = this.finishCar(b, gl, 1.95, 0.9)
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.24, 8), new THREE.MeshBasicMaterial({ color: 0xff3b2a }))
+    lamp.position.set(POLICE_LAMP.x, POLICE_LAMP.y, POLICE_LAMP.z)
+    group.add(lamp)
     return { group, lamp }
   }
 
