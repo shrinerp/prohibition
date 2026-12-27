@@ -75,13 +75,31 @@ export function detailLevels(kind: DetailKind, size = DETAIL_SIZE): Float32Array
   return out
 }
 
-/** The same pattern as bytes a texture can be made from: four per pixel, grey, opaque. */
+/**
+ * The pattern as bytes a texture can be made from, four per pixel. Blue is the grey level. Red and
+ * green are which way the surface leans at that point, worked out from the grey as if it were a
+ * height: 128 is flat, and the pair is the surface normal's sideways parts. The relief is taken
+ * from a slightly smoothed copy, or every speck would glitter.
+ */
 export function detailPixels(kind: DetailKind, size = DETAIL_SIZE): Uint8Array<ArrayBuffer> {
   const levels = detailLevels(kind, size)
+  const at = (x: number, y: number) => levels[(((y % size) + size) % size) * size + (((x % size) + size) % size)]
+  const smooth = new Float32Array(size * size)
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let n = 0
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) n += at(x + dx, y + dy)
+    smooth[y * size + x] = n / 9
+  }
+  const h = (x: number, y: number) => smooth[(((y % size) + size) % size) * size + (((x % size) + size) % size)]
   const px = new Uint8Array(new ArrayBuffer(size * size * 4))
-  for (let i = 0; i < levels.length; i++) {
-    const g = Math.round(levels[i] * 255)
-    px[i * 4] = g; px[i * 4 + 1] = g; px[i * 4 + 2] = g; px[i * 4 + 3] = 255
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(128 + v * 127)))
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4
+    // Downhill is the way the normal leans.
+    px[i] = byte((h(x - 1, y) - h(x + 1, y)) * 4)
+    px[i + 1] = byte((h(x, y - 1) - h(x, y + 1)) * 4)
+    px[i + 2] = Math.round(levels[y * size + x] * 255)
+    px[i + 3] = 255
   }
   return px
 }

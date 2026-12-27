@@ -16,6 +16,8 @@ describe('QUALITY_LEVELS', () => {
       expect(QUALITY_LEVELS[i].pixelRatioCap).toBeLessThanOrEqual(QUALITY_LEVELS[i - 1].pixelRatioCap)
       expect(QUALITY_LEVELS[i].treeFraction).toBeLessThanOrEqual(QUALITY_LEVELS[i - 1].treeFraction)
       expect(QUALITY_LEVELS[i].coverFraction).toBeLessThanOrEqual(QUALITY_LEVELS[i - 1].coverFraction)
+      // Physically based surfaces are only ever given up on the way down, never taken up again.
+      if (!QUALITY_LEVELS[i - 1].pbr) expect(QUALITY_LEVELS[i].pbr).toBe(false)
     }
     expect(QUALITY_LEVELS[QUALITY_LEVELS.length - 1].treeFraction).toBeGreaterThan(0)
   })

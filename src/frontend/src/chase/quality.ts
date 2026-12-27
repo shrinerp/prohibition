@@ -11,14 +11,16 @@ export interface QualityLevel {
   treeFraction: number
   /** Share of the ground cover (grass, hedges, shocks, stones) that is drawn, nearest the road first. */
   coverFraction: number
+  /** Physically based surfaces: relief, roughness, metal and the sky reflected. Costs more for every pixel drawn. */
+  pbr: boolean
 }
 
 /** Best first. The governor only ever moves down this list. */
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { pixelRatioCap: 2,    treeFraction: 1,   coverFraction: 1 },
-  { pixelRatioCap: 1.5,  treeFraction: 1,   coverFraction: 1 },
-  { pixelRatioCap: 1,    treeFraction: 0.7, coverFraction: 0.55 },
-  { pixelRatioCap: 0.75, treeFraction: 0.4, coverFraction: 0.2 },
+  { pixelRatioCap: 2,    treeFraction: 1,   coverFraction: 1, pbr: true },
+  { pixelRatioCap: 1.5,  treeFraction: 1,   coverFraction: 1, pbr: true },
+  { pixelRatioCap: 1,    treeFraction: 0.7, coverFraction: 0.55, pbr: false },
+  { pixelRatioCap: 0.75, treeFraction: 0.4, coverFraction: 0.2, pbr: false },
 ]
 
 const WARMUP_FRAMES = 30       // shader compiles and first uploads are not representative

@@ -7,6 +7,7 @@
  * here sticks out past the footprint the simulation uses. No rendering and no DOM; the renderer
  * turns the parts into a mesh.
  */
+import type { FinishName } from './finish'
 import { rng } from './road'
 
 export interface Part {
@@ -20,6 +21,8 @@ export interface Part {
   ry?: number; rz?: number
   /** Lit: a lamp or a lantern. */
   glow?: boolean
+  /** What it is made of, where the colour alone does not say. */
+  finish?: FinishName
 }
 
 export type JalopyStyle = 'sedan' | 'coupe' | 'pickup' | 'stake'
@@ -239,7 +242,8 @@ export const POLICE_LAMP = { x: 0, y: 2.2, z: 0.15 } as const
 export function policeCarParts(): Part[] {
   const BLACK = 0x15151a, TRIM = 0x08080a, WHITE = 0xe9e2cf, NICKEL = 0xb9b6ad, GOLD = 0xd0a83a, GLASS = 0x2a3440, TYRE = 0x0c0c0d
   const parts: Part[] = []
-  const box = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, more: Partial<Part> = {}) => parts.push({ shape: 'box', w, h, d, color, x, y, z, ...more })
+  const kept = (color: number): Partial<Part> => (color === BLACK || color === TRIM || color === WHITE ? { finish: 'gloss' } : {})
+  const box = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, more: Partial<Part> = {}) => parts.push({ shape: 'box', w, h, d, color, x, y, z, ...kept(color), ...more })
   const both = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, more: Partial<Part> = {}) => { box(w, h, d, color, -x, y, z, more); box(w, h, d, color, x, y, z, more) }
   // Chassis and running boards.
   box(1.46, 0.2, 3.7, TRIM, 0, 0.58, 0)
