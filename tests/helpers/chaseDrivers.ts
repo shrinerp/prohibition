@@ -6,6 +6,7 @@
 import { CHASE_STEP, createChase, stepChase, chaseResult, type ChaseInput, type ChaseParams, type ChaseSim } from '../../src/frontend/src/chase/sim'
 import { ddcx, rng } from '../../src/frontend/src/chase/road'
 import { CHASE_SIM, type ChaseResult } from '../../src/frontend/src/chase/constants'
+import { BLOCK, ramSpeed } from '../../src/frontend/src/chase/roadblock'
 
 export type Driver = (sim: ChaseSim) => ChaseInput
 
@@ -37,6 +38,8 @@ const LINES = [2.5, 0, 4.4, -2.5, 1.2, 3.6]
 export function skilledDriver(skill: Skill, seed: number): Driver {
   const R = rng(seed ^ 0x9e3779b9)
   let aim = 2.5, wobble = 0, nextWobble = 0
+  /** At a roadblock: ram it, or go round. Decided once, on the way in. */
+  let plan: 'ram' | 'round' | null = null
   return sim => {
     const P = sim.player
     if (sim.time >= nextWobble) { wobble = (R() - 0.5) * 2 * skill.wobble; nextWobble = sim.time + 0.4 + R() * 0.5 }
@@ -58,6 +61,29 @@ export function skilledDriver(skill: Skill, seed: number): Driver {
       if (cost < bestCost) { bestCost = cost; best = line }
     }
     aim = best
+    let rounding = false, braking = false
+
+    // A roadblock: ram the gap between the cars if this vehicle is going fast enough to, else take
+    // the open verge. A driver who reads the road leaves the paving late; a novice goes early.
+    const B = sim.block
+    if (B && !B.smashed && P.s < B.s + 6) {
+      const toGo = B.s - P.s
+      if (plan === null && toGo < 130) {
+        const need = ramSpeed(sim.vehicle)
+        plan = need !== null && P.v >= need + 0.8 ? 'ram' : 'round'
+      }
+      // Lost too much speed on the way in to ram after all: go round while there is still room.
+      if (plan === 'ram' && toGo > 30 && P.v < (ramSpeed(sim.vehicle) ?? Infinity) - 1.5) plan = 'round'
+      if (plan === 'ram' && toGo < 130) aim = 0
+      if (plan === 'round') {
+        // Get over to the open side while still on the paving, then drop onto the verge where it
+        // has been driven flat. A novice leaves the paving sooner than they need to.
+        if (toGo < Math.max(110, P.v * 3.2)) { aim = B.open * 4.1; rounding = true }
+        if (toGo < BLOCK.vergeReach - 4 + 30 / skill.horizon - 13) aim = B.open * 7.1
+        // Not across yet and nearly there: brake, as anyone would.
+        if (rounding && toGo < P.v * 0.9 && P.lat * B.open < 5.5 + sim.body.halfWid) braking = true
+      }
+    }
 
     // Bang-bang steering, as with keys or thumbs, with the bend anticipated.
     const want = (aim + wobble - P.lat) * 2.2 - P.latVel * 0.55 + (ddcx(P.s) * P.v * P.v * CHASE_SIM.curvePush) / 24
@@ -71,7 +97,7 @@ export function skilledDriver(skill: Skill, seed: number): Driver {
       }
     }
     if (!dump && skill.lightenAbove !== null && P.cargo > 0 && P.dumpCd <= 0 && sim.meter >= skill.lightenAbove) dump = true
-    return { steer, brake: false, dump }
+    return { steer, brake: braking, dump }
   }
 }
 

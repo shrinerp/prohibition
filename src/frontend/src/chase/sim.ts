@@ -8,6 +8,7 @@ import {
   type Course, type DirtTrack,
 } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_START, jumpSurface, launchSpeedUp, overWater } from './jump'
+import { BLOCK, ramSpeed } from './roadblock'
 
 /**
  * The chase simulation: speeds, police behaviour, collisions. No rendering and
@@ -30,6 +31,11 @@ export interface ChaseParams {
    * dirt roads run. Leave it out for the classic, fixed course.
    */
   course?: number
+  /**
+   * Whether the police have closed the road, on a course with room for a roadblock. Leave it out
+   * and they do so once the driver's heat reaches BLOCK.fromHeat.
+   */
+  roadblock?: boolean
 }
 
 export interface ChaseInput {
@@ -44,13 +50,18 @@ export type ChaseEvent =
   | { type: 'crash'; what: 'pole' | 'tree' | 'head_on' | 'rear_end'; crateSmashed: boolean }
   | { type: 'rammed' }
   | { type: 'dumped' }
-  | { type: 'cop_wrecked'; by: 'crate' | 'traffic' | 'river' }
+  | { type: 'cop_wrecked'; by: 'crate' | 'traffic' | 'river' | 'roadblock' }
   | { type: 'jump_ahead' }
   | { type: 'airborne' }
   | { type: 'landed' }
   | { type: 'splash'; cratesLost: number }
   | { type: 'dirt_ahead'; side: 1 | -1 }
   | { type: 'shaken' }
+  /** `ramMph` is the speed this vehicle needs to ram through, or null if it is too light to. */
+  | { type: 'roadblock_ahead'; open: 1 | -1; ramMph: number | null }
+  | { type: 'smashed_through'; clean: boolean; cratesLost: number }
+  | { type: 'stopped_at_block' }
+  | { type: 'officer_struck' }
   | { type: 'county_line_ahead' }
   | { type: 'finished'; escaped: boolean }
 
@@ -76,6 +87,20 @@ export interface TrafficCar {
 }
 
 export interface DroppedCrate { s: number; lat: number; v: number; rot: number; hit: boolean }
+
+/** The roadblock on this chase's road, and what has become of it. */
+export interface BlockState {
+  s: number
+  open: 1 | -1
+  warned: boolean
+  /** True once the player has rammed through; the road is open to everyone after that. */
+  smashed: boolean
+  /** When it was rammed and where across the road, for the wreckage. */
+  smashedAt: number
+  smashedLat: number
+  /** The officer in the road: still flagging, out of the way, or run down. */
+  flagman: 'waving' | 'clear' | 'down'
+}
 
 export interface ChaseSim {
   params: ChaseParams
@@ -112,6 +137,10 @@ export interface ChaseSim {
   copsWrecked: number
   warned: boolean
   jumpWarned: boolean
+  /** The roadblock, or null if the road is open. */
+  block: BlockState | null
+  /** True if the player ran down the officer at the roadblock. */
+  officerStruck: boolean
   cops: Cop[]
   traffic: TrafficCar[]
   crates: DroppedCrate[]
@@ -156,6 +185,18 @@ export function createChase(params: ChaseParams): ChaseSim {
     }
   }
 
+  const blocked = course.roadblock !== null && (params.roadblock ?? heat >= BLOCK.fromHeat)
+  const block: BlockState | null = blocked && course.roadblock
+    ? { s: course.roadblock.s, open: course.roadblock.open, warned: false, smashed: false, smashedAt: 0, smashedLat: 0, flagman: 'waving' }
+    : null
+  if (block) {
+    // Whatever was heading for the roadblock the driver's way has already been turned back.
+    for (let i = traffic.length - 1; i >= 0; i--) {
+      const t = traffic[i]
+      if (t.dir > 0 && t.s > block.s - BLOCK.clearedBefore && t.s < block.s + 25) traffic.splice(i, 1)
+    }
+  }
+
   return {
     params: { ...params, cargo, heat },
     course, jump, tracksWarned: 0,
@@ -169,6 +210,7 @@ export function createChase(params: ChaseParams): ChaseSim {
     copsWrecked: 0,
     warned: false,
     jumpWarned: false,
+    block, officerStruck: false,
     cops, traffic, crates: [],
   }
 }
@@ -182,6 +224,7 @@ export function chaseResult(sim: ChaseSim): ChaseResult {
     cargoDumped: sim.player.dumped,
     cargoSmashed: sim.player.smashed,
     seconds: Math.round(sim.time * 10) / 10,
+    ...(sim.officerStruck ? { officerStruck: true } : {}),
   }
 }
 
@@ -231,6 +274,7 @@ function waitsAtBridge(t: TrafficCar): boolean {
 
 function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: ChaseEvent[]): void {
   const P = sim.player
+  const B = sim.block
   sim.time += dt
   P.invuln -= dt
   P.dumpCd -= dt
@@ -274,7 +318,9 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
     let local = P.lat - centre
     const onTrack = !!P.track && Math.abs(local) <= DIRT.halfWidth
     const offRoad = P.track ? !onTrack : Math.abs(P.lat) > ROAD_HALF + 0.4
-    let vmax = chaseTopSpeed(sim.vehicle, P.cargo) * (offRoad ? T.offRoadSpeed : 1) * (input.brake ? 0.45 : 1)
+    // The open verge at a roadblock has been driven flat by everyone the police waved round it.
+    const onVerge = offRoad && !!B && !P.track && Math.abs(P.s - B.s) < BLOCK.vergeReach && P.lat * B.open > 0
+    let vmax = chaseTopSpeed(sim.vehicle, P.cargo) * (onVerge ? BLOCK.vergeSpeed : offRoad ? T.offRoadSpeed : 1) * (input.brake ? 0.45 : 1)
     if (P.wet) vmax = Math.min(vmax, JUMP.wadeSpeed)
     P.v += (vmax - P.v) * (P.v < vmax ? 0.6 : 1.8) * dt
     if (P.wet) P.v = Math.min(P.v, JUMP.wadeSpeed)
@@ -348,6 +394,60 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
   }
   if (!sim.warned && P.s > RUN - 220) { sim.warned = true; events.push({ type: 'county_line_ahead' }) }
 
+  /* the roadblock */
+  if (B) {
+    if (!B.warned && P.s > B.s - BLOCK.warnDistance) {
+      B.warned = true
+      const need = ramSpeed(sim.vehicle)
+      events.push({ type: 'roadblock_ahead', open: B.open, ramMph: need === null ? null : Math.ceil(need * 2.237) })
+    }
+    // The officer flagging traffic down. He gets clear of a slow car, or one that is not coming at him.
+    const flag = B.s - BLOCK.flagmanAhead
+    if (B.flagman === 'waving' && before < flag && P.s >= flag) {
+      const onHim = Math.abs(P.lat - BLOCK.flagmanLat) < BLOCK.flagmanReach + sim.body.halfWid
+      if (grounded && onHim && P.v >= BLOCK.flagmanJumpsBelow) {
+        B.flagman = 'down'
+        sim.officerStruck = true
+        sim.shake = Math.max(sim.shake, 0.6)
+        events.push({ type: 'officer_struck' })
+      } else B.flagman = 'clear'
+    }
+    const front = B.s - sim.body.halfLen
+    if (!B.smashed && grounded && before < front && P.s >= front) {
+      // How far towards the open verge the car is; the verge is clear, everything else is not.
+      const out = P.lat * B.open
+      if (out - sim.body.halfWid < BLOCK.shoulderFrom) {
+        const need = ramSpeed(sim.vehicle)
+        // The far verge has the wagon on it, and nothing rams through that.
+        const wagon = -out > ROAD_HALF + 0.3
+        if (!wagon && need !== null && P.v >= need) {
+          const clean = Math.abs(P.lat) <= BLOCK.gapHalf
+          const cratesLost = Math.min(P.cargo, clean ? BLOCK.cleanCrates : BLOCK.roughCrates)
+          P.cargo -= cratesLost; P.smashed += cratesLost
+          P.v *= clean ? BLOCK.cleanSpeedKept : BLOCK.roughSpeedKept
+          P.invuln = 1
+          sim.shake = 1
+          B.smashed = true; B.smashedAt = sim.time; B.smashedLat = P.lat
+          events.push({ type: 'smashed_through', clean, cratesLost })
+          // Whoever was on the bumper drives into what is left.
+          for (const c of sim.cops) {
+            const gap = P.s - c.s
+            if (c.air || c.wet || c.stun > 0 || gap < 0 || gap > BLOCK.wreckageReach) continue
+            c.stun = T.copStunSeconds; c.slide = (c.lat >= 0 ? -1 : 1) * 3
+            sim.copsWrecked++
+            events.push({ type: 'cop_wrecked', by: 'roadblock' })
+          }
+        } else {
+          // Stopped dead against the cars, with the police a step away.
+          P.s = front; P.v = 0; P.latVel = 0
+          sim.shake = 1
+          sim.status = 'caught'
+          events.push({ type: 'stopped_at_block' }, { type: 'finished', escaped: false })
+        }
+      }
+    }
+  }
+
   /* traffic */
   const LEN = sim.body.halfLen + 1.9
   const WID = sim.body.halfWid + 0.8
@@ -369,6 +469,23 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
         t.v = t.dir * Math.max(limit, Math.abs(t.v) - 14 * dt)
         const side = t.dir * JUMP.trafficPullOverLat
         t.lat += clamp(side - t.lat, -3 * dt, 3 * dt)
+      }
+    }
+    if (B && !t.wreck) {
+      // Nothing gets through a roadblock from either side: traffic stops short of it and queues.
+      const toGo = (B.s - t.s) * t.dir
+      if (toGo > 0 && toGo < 200) {
+        let limit = toGo < (t.dir > 0 ? BLOCK.trafficHeldAt + BLOCK.flagmanAhead : BLOCK.trafficHeldBeyond) ? 0 : Infinity
+        for (const o of sim.traffic) {
+          if (o === t || o.wreck || o.dir !== t.dir) continue
+          const ahead = (o.s - t.s) * t.dir
+          if (ahead > 0 && ahead < BLOCK.trafficQueueGap) limit = Math.min(limit, Math.abs(o.v))
+        }
+        if (limit < Math.abs(t.v)) {
+          t.v = t.dir * Math.max(limit, Math.abs(t.v) - 14 * dt)
+          // Waved in to the kerb, which leaves the crown of the road clear.
+          t.lat += clamp(t.dir * BLOCK.trafficHeldLat - t.lat, -2 * dt, 2 * dt)
+        }
       }
     }
     if (!t.wreck && grounded && Math.abs(t.s - P.s) < LEN && Math.abs(t.lat - P.lat) < WID && P.invuln <= 0) {
@@ -435,6 +552,12 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       if (gap < -1.5) target = Math.max(0, P.v - T.copDropBack)
       // A car that will not jump slows for the bank and fords the river.
       if (jump && c.fords && c.s > JUMP_START - 30 && c.s < JUMP.lip) target = Math.min(target, JUMP.copFordSpeed)
+      // A roadblock still standing is in the police's way too: they slow and go round by the open verge.
+      const round = !!B && !B.smashed && !c.track && c.s < B.s + 8 && c.s > B.s - BLOCK.copSteerFrom
+      if (B && round) {
+        target = Math.min(target, BLOCK.copPassSpeed + Math.max(0, B.s - 25 - c.s) * 0.5)
+        if (c.lat * B.open < BLOCK.shoulderFrom + 0.9) target = Math.min(target, Math.max(0, B.s - 6 - c.s) * 1.5)
+      }
       c.v += clamp(target - c.v, -16 * dt, 6 * dt)
       let wantLat = gap < 30 ? P.lat + c.slot : c.lat
       if (c.track) {
@@ -463,11 +586,15 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
         }
         wantLat = best
       }
+      // Not in each other's tracks: a crate dropped on the verge should not stop the lot of them.
+      if (B && round) wantLat = B.open * (BLOCK.copVergeLat + sim.cops.indexOf(c) * BLOCK.copVergeSpread)
       if (!c.track) wantLat = clamp(wantLat, -T.copLatLimit, T.copLatLimit)
       c.lat += clamp(wantLat - c.lat, -5.5 * dt, 5.5 * dt)
     }
     const copBefore = c.s
     c.s += c.v * dt * (c.track ? 1 : roadPace(c.s))
+    // No police car drives through its own roadblock, however it arrives.
+    if (B && !B.smashed && !c.track && copBefore <= B.s - 3 && c.s > B.s - 3 && c.lat * B.open < BLOCK.shoulderFrom + 0.9) { c.s = B.s - 3; c.v = 0 }
     // A car on the dirt road is carried along with it as the highway bends away.
     if (c.track) c.lat += (trackLat(c.track, c.s) ?? c.track.side * DIRT.endLat) - copCentre
     if (jump && !c.air && !c.wet) {
@@ -529,6 +656,8 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       if (Math.abs(a.s - b.s) < 4 && Math.abs(a.lat - b.lat) < 1.8) {
         const back = a.s < b.s ? a : b
         const front = back === a ? b : a
+        // Going round a roadblock in single file, the rest squeeze past a car that has spun out.
+        if (B && front.stun > 0 && Math.abs(front.s - B.s) < BLOCK.copSteerFrom) continue
         back.s = front.s - 4
         back.v = Math.min(back.v, front.v)
       }
@@ -536,6 +665,7 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
   }
   sim.meter = clamp(sim.meter + (near ? (dt / T.meterFillSeconds) * (P.v < 7 ? 2 : 1) : -dt / T.meterDrainSeconds), 0, 1)
 
+  if (sim.status !== 'running') return
   if (sim.meter >= 1) { sim.status = 'caught'; events.push({ type: 'finished', escaped: false }) }
   else if (P.s >= RUN) { sim.status = 'escaped'; events.push({ type: 'finished', escaped: true }) }
 }

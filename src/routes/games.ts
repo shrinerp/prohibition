@@ -12,7 +12,7 @@ import {
   rollFedStop, calculateFedFineCost, calculateFedJailTime,
   type PopulationTier
 } from '../game/police'
-import { resolveRunChase, newChaseSeed, planCrateRemoval, chaseElapsedSeconds } from '../game/chase'
+import { CHASE, resolveRunChase, newChaseSeed, planCrateRemoval, chaseElapsedSeconds } from '../game/chase'
 import { applyBribeDuration, applyMovementModifier, applyCargoMultiplier, applyTakeoverCostModifier, applyProductionModifier, applyHeatModifier, getCharacter } from '../game/characters'
 import { runNpcTurn } from '../game/npc'
 import { PROXIMITY_RADIUS, STASH_COST, MAX_JAIL_SEASONS, boobytrapCost, coordDistance, ALCOHOL_EMOJI } from '../game/stash'
@@ -563,7 +563,7 @@ gamesRouter.post('/:id/turn', async (c) => {
   let fedEncounterResult: { fineCost: number; jailSeasons: number; cargoUnits: number } | null = null
   let fedStopWasTerminal = false  // pay/jail end the turn; snitch does not
   // Set when a Run was resolved with a chase result, so the client can show what the server decided
-  let chaseOutcome: { escaped: boolean; decidedBy: 'chase' | 'dice'; cratesLost: number; jailSeasons: number } | null = null
+  let chaseOutcome: { escaped: boolean; decidedBy: 'chase' | 'dice'; cratesLost: number; jailSeasons: number; officerStruck?: true; officerStruckHeat?: number } | null = null
   let accusationResult: { success: boolean; targetName: string } | null = null
   let accusationFiled = false
   const displayName = (playerRow.display_name ?? 'Someone').replace(/@.*$/, '')
@@ -723,7 +723,8 @@ gamesRouter.post('/:id/turn', async (c) => {
             ).bind(take, chaseVehicle.id, alcoholType).run()
           }
           rr = { escaped: out.escaped, jailSeasons: out.jailSeasons, heatDelta: out.heatDelta }
-          chaseOutcome = { escaped: out.escaped, decidedBy: out.decidedBy, cratesLost: out.cratesLost, jailSeasons: out.jailSeasons }
+          chaseOutcome = { escaped: out.escaped, decidedBy: out.decidedBy, cratesLost: out.cratesLost, jailSeasons: out.jailSeasons, ...(out.officerStruck ? { officerStruck: true as const, officerStruckHeat: CHASE.officerStruckHeat } : {}) }
+          if (out.officerStruck) addLedger('officer_struck', 0, 'Ran down an officer at a roadblock', playerRow.current_city_id, playerRow.id, CHASE.officerStruckHeat)
         }
         const newHeat = Math.max(0, Math.min(100, freshHeat + rr.heatDelta))
         const remaining2 = queue.length > 0 ? JSON.stringify(queue) : null

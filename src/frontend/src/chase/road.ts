@@ -1,5 +1,5 @@
 import { CHASE } from './constants'
-import { CLASSIC_JUMP_LIP, placeJump } from './jump'
+import { CLASSIC_JUMP_LIP, JUMP, placeJump } from './jump'
 
 /**
  * The road and the scenery beside it. No rendering and no DOM: the simulation
@@ -58,6 +58,26 @@ export interface DirtTrack {
   bulge: number
 }
 
+/** A police roadblock across the highway. */
+export interface Roadblock {
+  s: number
+  /** The side whose verge has been left open: 1 right, -1 left. The other is blocked too. */
+  open: 1 | -1
+}
+
+/** How much road a roadblock needs to itself, so its warning never runs into another's. */
+export const ROADBLOCK_ROOM = {
+  /** Clear road needed before it: no river and no shortcut fork this close ahead of it. */
+  before: 250,
+  /** Clear road needed after whatever came before it. */
+  after: 60,
+  /** No roadblock this close to the town, or to the county line. */
+  earliest: 520,
+  fromEnd: 170,
+  /** Trees and poles are cleared this far either side, so the open verge can be driven. */
+  cleared: 62,
+} as const
+
 export interface Course {
   /** The seed it was made from; null for the classic course. */
   seed: number | null
@@ -69,6 +89,8 @@ export interface Course {
   /** Where the river is, or null if this road has a bridge that still stands. */
   jumpLip: number | null
   tracks: DirtTrack[]
+  /** Where the police can close the road, or null if this road has no room for it. */
+  roadblock: Roadblock | null
   scenery: Scenery
 }
 
@@ -156,11 +178,12 @@ export function roadPace(s: number): number {
   return Math.min(1, Math.sqrt(1 + straight * straight) / Math.sqrt(1 + road * road))
 }
 
-function buildScenery(seed: number, tracks: DirtTrack[]): Scenery {
+function buildScenery(seed: number, tracks: DirtTrack[], block: Roadblock | null): Scenery {
   const R = rng(seed)
   const trees: Tree[] = []
   const poles: Pole[] = []
   const obstacles: Obstacle[] = []
+  const nearBlock = (s: number) => block !== null && Math.abs(s - block.s) < ROADBLOCK_ROOM.cleared
   const nearTrack = (s: number, lat: number, within: number) => tracks.some(t => {
     const c = trackLat(t, s)
     return c !== null && Math.abs(lat - c) < within
@@ -175,6 +198,8 @@ function buildScenery(seed: number, tracks: DirtTrack[]): Scenery {
     const tree = { s, lat, scale, tall: 0.85 + R() * 0.4, rot: R() * Math.PI * 2, tint: Math.floor(R() * 5) }
     // Nothing grows in the wheel ruts.
     if (nearTrack(s, lat, DIRT.halfWidth + 1.6)) continue
+    // The verges at a roadblock are kept clear.
+    if (nearBlock(s) && Math.abs(lat) < 14) continue
     trees.push(tree)
     // A tree can be hit if it is beside the road or beside a dirt track.
     if (Math.abs(lat) < LAT_LIMIT + 0.5 || nearTrack(s, lat, DIRT.halfWidth + 5)) obstacles.push({ s, lat, r: 0.6, kind: 'tree' })
@@ -182,11 +207,15 @@ function buildScenery(seed: number, tracks: DirtTrack[]): Scenery {
   for (let s = 24; s < RUN + 380; s += 48) {
     // No pole stands where a track crosses the line of them.
     if (tracks.some(t => t.side === 1 && s > t.from - 4 && s < t.to + 4 && Math.abs((trackLat(t, clamp(s, t.from, t.to)) as number) - POLE_LAT) < DIRT.halfWidth + 1.5)) continue
+    if (nearBlock(s)) continue
     poles.push({ s, lat: POLE_LAT })
     obstacles.push({ s, lat: POLE_LAT, r: 0.35, kind: 'pole' })
   }
   return { trees, poles, obstacles }
 }
+
+/** Far enough past the classic river that the two warnings never overlap. */
+const CLASSIC_ROADBLOCK: Roadblock = { s: 890, open: -1 }
 
 /** The fixed course: the road every chase in a match is driven on. */
 export const CLASSIC: Course = {
@@ -197,7 +226,8 @@ export const CLASSIC: Course = {
   scenerySeed: 1921,
   jumpLip: CLASSIC_JUMP_LIP,
   tracks: [],
-  scenery: buildScenery(1921, []),
+  roadblock: CLASSIC_ROADBLOCK,
+  scenery: buildScenery(1921, [], CLASSIC_ROADBLOCK),
 }
 
 const wave = (w: Wave, s: number) => w.a1 * Math.sin(s / w.l1 + w.p1) + w.a2 * Math.sin(s / w.l2 + w.p2)
@@ -257,7 +287,38 @@ export function makeCourse(seed: number): Course {
     tracks.push(track(290 + R() * 15, 286 + R() * 14))
     tracks.push(track(655 + R() * 20, 290 + R() * 20))
   }
-  return { seed, curve, hill, landPhase, scenerySeed, jumpLip, tracks, scenery: buildScenery(scenerySeed, tracks) }
+  const roadblock = placeRoadblock(seed, jumpLip, tracks)
+  return { seed, curve, hill, landPhase, scenerySeed, jumpLip, tracks, roadblock, scenery: buildScenery(scenerySeed, tracks, roadblock) }
+}
+
+/**
+ * Where a roadblock can stand on a generated road: clear of the river and of every shortcut, with
+ * room for its warning. Many roads are too crowded to have one. It has dice of its own, so the
+ * rest of the road is the same as it was before roadblocks existed.
+ */
+function placeRoadblock(seed: number, jumpLip: number | null, tracks: DirtTrack[]): Roadblock | null {
+  const R = rng((seed ^ 0x51ed270b) >>> 0)
+  const taken: [number, number][] = tracks.map(t => [t.from - ROADBLOCK_ROOM.before, t.to + ROADBLOCK_ROOM.after])
+  if (jumpLip !== null) taken.push([jumpLip - ROADBLOCK_ROOM.before, jumpLip + JUMP.gap + JUMP.rampLength + ROADBLOCK_ROOM.after])
+  taken.sort((a, b) => a[0] - b[0])
+  const free: [number, number][] = []
+  let from: number = ROADBLOCK_ROOM.earliest
+  const end = RUN - ROADBLOCK_ROOM.fromEnd
+  for (const [a, b] of taken) {
+    if (a > from) free.push([from, Math.min(a, end)])
+    from = Math.max(from, b)
+  }
+  if (from < end) free.push([from, end])
+  const room = free.filter(([a, b]) => b - a >= 1)
+  const total = room.reduce((n, [a, b]) => n + (b - a), 0)
+  const open: 1 | -1 = R() < 0.5 ? -1 : 1
+  if (total <= 0) return null
+  let pick = R() * total
+  for (const [a, b] of room) {
+    if (pick <= b - a) return { s: Math.round(a + pick), open }
+    pick -= b - a
+  }
+  return null
 }
 
 const made = new Map<number, Course>()

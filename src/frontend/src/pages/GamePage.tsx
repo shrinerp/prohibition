@@ -1109,6 +1109,8 @@ export default function GamePage() {
       if (data.chaseOutcome?.decidedBy === 'dice') {
         // The server would not accept the chase result, so the dice decided instead.
         setTurnError(`The chase result was not accepted, so the dice decided: ${data.chaseOutcome.escaped ? 'you got away' : 'you were caught'}.`)
+      } else if (data.chaseOutcome?.officerStruck) {
+        setTurnError(`You ran down an officer at the roadblock. The county does not forget that: +${data.chaseOutcome.officerStruckHeat} heat.`)
       }
       if (data.accusationResult) {
         setAccusationResult(data.accusationResult)

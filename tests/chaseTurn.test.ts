@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import worker from '../src/index'
-import { chaseMinSeconds } from '../src/game/chase'
+import { CHASE, chaseMinSeconds } from '../src/game/chase'
 import { HEAT_CHANGES } from '../src/game/police'
 
 interface Write { sql: string; binds: unknown[] }
@@ -117,6 +117,18 @@ describe('police_resolve run with a chase result', () => {
     const update = playerWrite(writes)
     expect(update.sql).not.toMatch(/jail_until_season/)
     expect(update.binds[0]).toBe(50)   // heat 40 + CHASE.escapeHeat
+  })
+
+  it('running down the roadblock officer adds its heat on top and says so', async () => {
+    const { db, writes } = makeDb({ pending: [first, second], cargo: cargo() })
+    const chase = { seed: SEED, escaped: true, cargoKept: 10, cargoDumped: 0, cargoSmashed: 0, seconds: 55, officerStruck: true }
+    const { body } = await postTurn(db, run(chase))
+
+    expect(body.chaseOutcome).toEqual({
+      escaped: true, decidedBy: 'chase', cratesLost: 0, jailSeasons: 0,
+      officerStruck: true, officerStruckHeat: CHASE.officerStruckHeat,
+    })
+    expect(playerWrite(writes).binds[0]).toBe(40 + CHASE.escapeHeat + CHASE.officerStruckHeat)
   })
 
   it('a plausible capture jails the player and still removes the lost crates', async () => {

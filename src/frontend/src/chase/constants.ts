@@ -34,6 +34,7 @@ export const CHASE = {
   policeMinSpeed: 22.8,
   policeMinSpeedPerHeat: 0,
   escapeHeat: 10,
+  officerStruckHeat: 15,
   maxSeconds: 600,
   startGraceSeconds: 45,
   clockSkewSeconds: 3,
@@ -107,6 +108,8 @@ export interface ChaseResult {
   cargoDumped: number
   cargoSmashed: number
   seconds: number
+  /** Set when the driver ran down the officer at a roadblock. */
+  officerStruck?: boolean
 }
 
 export function chaseTopSpeed(vehicleId: string, cargo: number): number {

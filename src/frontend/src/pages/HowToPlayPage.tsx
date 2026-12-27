@@ -370,6 +370,7 @@ export default function HowToPlayPage() {
                 ['Police',   'They stay right behind you, steer around traffic, and their cars are matched to yours, so a faster vehicle is not an easier escape. More heat means faster police and more of them: one car below 35 heat, two below 70, three at 70 and above.'],
                 ['Your load','A full load costs nearly a fifth of your top speed, and the police are always a little faster than a fully loaded vehicle — a good deal faster than a loaded truck, which they do not slow down for. Dumping crates is how you get away: the more heat, the more you have to throw.'],
                 ['Traffic',  'Bigger cities put more traffic on the road. Police can crash into it too.'],
+                ['Roadblock','At 50 heat and above the police block the road: two cars nose to nose and an officer waving you down. A truck, pickup or roadster going fast enough can ram through where the bumpers meet, at the cost of a crate or two and a good deal of speed — the warning gives the speed. Too slow, or on the motorcycle, and you stop dead and are caught. Or go round on the verge left open, slowly. Run the officer down and it is +15 heat on top of everything else, whether you get away or not.'],
               ].map(([term, desc]) => (
                 <div key={term} className="flex gap-3 text-xs">
                   <span className="text-amber-400 font-bold w-16 flex-shrink-0">{term}</span>

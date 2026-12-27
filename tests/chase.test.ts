@@ -189,6 +189,26 @@ describe('resolveRunChase()', () => {
     expect(out.decidedBy).toBe('chase')
   })
 
+  it('running down the roadblock officer adds heat, escaped or caught', () => {
+    const away = resolveRunChase(result({ officerStruck: true }), ctx, 2)
+    expect(away.officerStruck).toBe(true)
+    expect(away.heatDelta).toBe(CHASE.escapeHeat + CHASE.officerStruckHeat)
+
+    const taken = resolveRunChase(result({ escaped: false, seconds: 20, officerStruck: true }), ctx, 12)
+    expect(taken.officerStruck).toBe(true)
+    expect(taken.heatDelta).toBe(HEAT_CHANGES.runFail + CHASE.officerStruckHeat)
+
+    expect(resolveRunChase(result({ officerStruck: false }), ctx, 2).heatDelta).toBe(CHASE.escapeHeat)
+    expect(resolveRunChase(result(), ctx, 2).officerStruck).toBe(false)
+  })
+
+  it('a result whose officer flag is not a yes or no is malformed, and the dice add no officer heat', () => {
+    const out = resolveRunChase(result({ officerStruck: 'yes' as unknown as boolean }), ctx, 9)
+    expect(out.rejection).toBe('malformed')
+    expect(out.officerStruck).toBe(false)
+    expect(out.heatDelta).toBe(resolveRun(9).heatDelta)
+  })
+
   it('ignores the fallback roll when the result is plausible', () => {
     expect(resolveRunChase(result(), ctx, 2).escaped).toBe(true)
     expect(resolveRunChase(result({ escaped: false, seconds: 9 }), ctx, 12).escaped).toBe(false)
@@ -197,11 +217,11 @@ describe('resolveRunChase()', () => {
   it('falls back to the dice, with no cargo lost, when the result is implausible', () => {
     const tampered = result({ seconds: 3 })
     const lose = resolveRunChase(tampered, ctx, 8)
-    expect(lose).toEqual({ ...resolveRun(8), cratesLost: 0, decidedBy: 'dice', rejection: 'too_fast' })
+    expect(lose).toEqual({ ...resolveRun(8), cratesLost: 0, decidedBy: 'dice', rejection: 'too_fast', officerStruck: false })
     expect(lose.escaped).toBe(false)
 
     const win = resolveRunChase(tampered, ctx, 9)
-    expect(win).toEqual({ ...resolveRun(9), cratesLost: 0, decidedBy: 'dice', rejection: 'too_fast' })
+    expect(win).toEqual({ ...resolveRun(9), cratesLost: 0, decidedBy: 'dice', rejection: 'too_fast', officerStruck: false })
     expect(win.escaped).toBe(true)
   })
 
