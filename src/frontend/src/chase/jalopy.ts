@@ -226,3 +226,81 @@ export function playerExtras(vehicle: string): Part[] {
   }
   return parts
 }
+
+/** Where the flashing lamp sits on a police car's roof. */
+export const POLICE_LAMP = { x: 0, y: 2.2, z: 0.15 } as const
+
+/**
+ * A police car: the one thing on the road that came from a factory and has been kept that way.
+ * A black sedan with a long hood, a nickel radiator, white doors with a gold badge, a spotlight on
+ * the pillar, a siren on the fender and a spare on the back. Every one is the same, which is what
+ * sets them apart from everything else on the road. The nose is at −z.
+ */
+export function policeCarParts(): Part[] {
+  const BLACK = 0x15151a, TRIM = 0x08080a, WHITE = 0xe9e2cf, NICKEL = 0xb9b6ad, GOLD = 0xd0a83a, GLASS = 0x2a3440, TYRE = 0x0c0c0d
+  const parts: Part[] = []
+  const box = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, more: Partial<Part> = {}) => parts.push({ shape: 'box', w, h, d, color, x, y, z, ...more })
+  const both = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, more: Partial<Part> = {}) => { box(w, h, d, color, -x, y, z, more); box(w, h, d, color, x, y, z, more) }
+  // Chassis and running boards.
+  box(1.46, 0.2, 3.7, TRIM, 0, 0.58, 0)
+  both(0.26, 0.06, 1.5, TRIM, 0.9, 0.56, 0.25)
+  // Hood: narrower than the body, with a centre hinge and louvres down the sides.
+  box(0.98, 0.56, 1.3, BLACK, 0, 1.0, -1.1)
+  box(0.05, 0.03, 1.3, NICKEL, 0, 1.29, -1.1)
+  for (let i = 0; i < 5; i++) both(0.02, 0.3, 0.05, TRIM, 0.5, 0.98, -1.5 + i * 0.2)
+  // Radiator: nickel shell, dark core, a cap on top.
+  box(1.02, 0.72, 0.1, NICKEL, 0, 1.04, -1.78)
+  box(0.8, 0.52, 0.04, TRIM, 0, 1.02, -1.84)
+  parts.push({ shape: 'pipe', w: 0.1, h: 0.12, d: 0, color: NICKEL, x: 0, y: 1.46, z: -1.76 })
+  // Cowl and body.
+  box(1.3, 0.6, 0.3, BLACK, 0, 1.02, -0.38)
+  box(1.5, 0.68, 1.75, BLACK, 0, 1.04, 0.62)
+  box(1.36, 0.5, 0.42, BLACK, 0, 0.98, 1.62)
+  // White doors, front and back, with a belt line above and a badge on the front one.
+  both(0.04, 0.5, 0.74, WHITE, 0.76, 1.02, 0.18)
+  both(0.04, 0.5, 0.74, WHITE, 0.76, 1.02, 0.98)
+  both(0.05, 0.05, 1.75, TRIM, 0.76, 1.36, 0.62)
+  both(0.05, 0.2, 0.2, GOLD, 0.775, 1.06, 0.18, { ry: 0 })
+  both(0.055, 0.1, 0.1, BLACK, 0.78, 1.06, 0.18)
+  both(0.06, 0.04, 0.12, NICKEL, 0.78, 1.14, 0.48)
+  both(0.06, 0.04, 0.12, NICKEL, 0.78, 1.14, 1.28)
+  // Cabin: glass with pillars, an upright windscreen with a visor, a roof with a little overhang.
+  box(1.4, 0.5, 1.66, GLASS, 0, 1.63, 0.62)
+  for (const z of [-0.22, 0.58, 1.46]) both(0.07, 0.52, 0.09, BLACK, 0.71, 1.63, z)
+  box(1.42, 0.07, 0.06, BLACK, 0, 1.4, -0.23)
+  box(1.5, 0.05, 0.3, TRIM, 0, 1.9, -0.36)
+  box(1.58, 0.1, 1.9, TRIM, 0, 1.93, 0.6)
+  box(1.3, 0.05, 1.5, BLACK, 0, 2.0, 0.6)
+  box(0.5, 0.2, 0.03, GLASS, 0, 1.66, 1.47)
+  // Fenders: a crown over each wheel and a skirt running down toward the board.
+  for (const z of [-1.15, 1.2]) {
+    both(0.36, 0.07, 0.86, BLACK, 0.88, 0.93, z)
+    both(0.36, 0.07, 0.34, BLACK, 0.88, 0.84, z - 0.52, { rz: 0 })
+    both(0.36, 0.07, 0.3, BLACK, 0.88, 0.8, z + 0.52)
+  }
+  // Wheels: black tyres, pale wooden spokes behind a nickel hub.
+  for (const z of [-1.15, 1.2]) for (const x of [-0.86, 0.86]) {
+    parts.push({ shape: 'wheel', w: 0.24, h: 0.45, d: 0, color: TYRE, x, y: 0.45, z })
+    parts.push({ shape: 'wheel', w: 0.26, h: 0.27, d: 0, color: 0xa8905f, x, y: 0.45, z })
+    parts.push({ shape: 'wheel', w: 0.3, h: 0.09, d: 0, color: NICKEL, x, y: 0.45, z })
+  }
+  // Spare on the back, bumpers front and rear.
+  parts.push({ shape: 'wheel', w: 0.2, h: 0.4, d: 0, color: TYRE, x: 0, y: 1.05, z: 1.9, ry: Math.PI / 2 })
+  box(1.56, 0.1, 0.07, NICKEL, 0, 0.62, -1.94)
+  box(1.5, 0.1, 0.07, NICKEL, 0, 0.62, 1.93)
+  both(0.06, 0.08, 0.18, TRIM, 0.45, 0.62, -1.86)
+  // Headlamps in nickel buckets on a bar, and a spotlight on the driver's pillar.
+  box(1.3, 0.04, 0.04, NICKEL, 0, 1.02, -1.72)
+  both(0.26, 0.26, 0.16, NICKEL, 0.64, 1.06, -1.7)
+  both(0.2, 0.2, 0.05, 0xffe9a8, 0.64, 1.06, -1.79, { glow: true })
+  box(0.16, 0.16, 0.18, NICKEL, -0.84, 1.5, -0.3)
+  box(0.12, 0.12, 0.04, 0xfff3c4, -0.84, 1.5, -0.4, { glow: true })
+  // Siren on the right front fender, tail lamps, a plate.
+  parts.push({ shape: 'pipe', w: 0.16, h: 0.26, d: 0, color: NICKEL, x: 0.88, y: 1.08, z: -1.2 })
+  box(0.2, 0.2, 0.06, NICKEL, 0.88, 1.08, -1.36)
+  both(0.14, 0.12, 0.05, 0xc4321f, 0.58, 0.95, 1.85, { glow: true })
+  box(0.4, 0.16, 0.03, WHITE, 0, 0.72, 1.97)
+  // The stand the roof lamp sits on.
+  box(0.2, 0.1, 0.2, NICKEL, POLICE_LAMP.x, 2.07, POLICE_LAMP.z)
+  return parts
+}
