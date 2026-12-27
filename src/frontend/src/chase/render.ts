@@ -6,6 +6,7 @@ import { DIRT, LAT_LIMIT, POLE_LAT, ROADBLOCK_ROOM, ROAD_HALF, RUN, SCENERY, cla
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import { BLOCK } from './roadblock'
 import { FRONT_REACH, planFarm, planTownBuilding, type Building, type TownKind } from './buildings'
+import { DETAIL_PBR, finishOf, type Finish } from './finish'
 import { DETAIL_METRES, DETAIL_SIZE, detailPixels, type DetailKind } from './textures'
 import { SMOKE, puffAt, puffPixels, type Puff } from './smoke'
 import { treeLook, treeShape } from './treeshapes'
@@ -21,6 +22,10 @@ import type { QualityLevel } from './quality'
  */
 
 const HORIZON = 0xe2a258
+/** Where the sun's light comes from. */
+const SUN_FROM = new THREE.Vector3(-1, 0.55, -0.45)
+/** In the physically based mode: how strongly the sky is reflected, and how much of the plain fill light is kept. */
+const PBR_LOOK = { sky: 1.0, fill: 0.72 }
 const DARK = 0x1c1816, BRASS = 0xb08d3c, GLASS = 0x2b2a2c, WOOD = 0x6e4f33, SKIN = 0xc99b78
 const TRAFFIC_COLORS = [0x52604e, 0x6e3d2f, 0x3f4a5a, 0x7c6b4a, 0x2e2b2b, 0x8a7a5c, 0x5a4636]
 const TREE_GREENS = [0x3f5230, 0x4c5a2c, 0x35482f, 0x5d6030, 0x7a6a2e]
@@ -44,8 +49,10 @@ const RAMP_PITCH = Math.atan(JUMP.rampRise / JUMP.rampLength)
 class Builder {
   private p: number[] = []
   private c: number[] = []
+  /** Roughness and metalness at every corner, for the physically based mode. */
+  private f: number[] = []
 
-  add(geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): this {
+  add(geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, finish: Finish = finishOf(color)): this {
     const g = geo.index ? geo.toNonIndexed() : geo
     const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz))
     m.setPosition(x, y, z)
@@ -55,6 +62,7 @@ class Builder {
     for (let i = 0; i < a.length; i += 3) {
       this.p.push(a[i], a[i + 1], a[i + 2])
       this.c.push(col.r, col.g, col.b)
+      this.f.push(finish.rough, finish.metal)
     }
     if (g !== geo) g.dispose()
     geo.dispose()
@@ -71,6 +79,7 @@ class Builder {
     this.p.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z, a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z)
     for (let i = 0; i < 3; i++) this.c.push(col1.r, col1.g, col1.b)
     for (let i = 0; i < 3; i++) this.c.push(col2.r, col2.g, col2.b)
+    for (let i = 0; i < 6; i++) this.f.push(0.92, 0)
     return this
   }
   get empty(): boolean { return this.p.length === 0 }
@@ -78,6 +87,7 @@ class Builder {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3))
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3))
+    g.setAttribute('finish', new THREE.Float32BufferAttribute(this.f, 2))
     g.computeVertexNormals()
     return new THREE.Mesh(g, material)
   }
@@ -91,9 +101,22 @@ export class ChaseRenderer {
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(62, 1, 0.5, 900)
-  private body = new THREE.MeshLambertMaterial({ vertexColors: true })
+  /**
+   * Every lit material comes as a pair: a plain matte one, and a physically based one with relief,
+   * roughness, metal and the sky reflected in it. Which of the two is on the meshes is a matter of
+   * drawing quality.
+   */
+  private pairs: { plain: THREE.Material; pbr: THREE.Material }[] = []
+  private pbr = false
+  private pbrApplied = false
+  private envMap: THREE.Texture | null = null
+  private fill: { light: THREE.Light; full: number }[] = []
+  private bodyPair!: { plain: THREE.Material; pbr: THREE.Material }
+  private wallsPair!: { plain: THREE.Material; pbr: THREE.Material }
+  /** Cars, props and everything else merged from parts. */
+  private get body(): THREE.Material { return this.pbr ? this.bodyPair.pbr : this.bodyPair.plain }
   /** Walls and roofs: the same as `body`, with boards and courses in place of grime. */
-  private walls = new THREE.MeshLambertMaterial({ vertexColors: true })
+  private get walls(): THREE.Material { return this.pbr ? this.wallsPair.pbr : this.wallsPair.plain }
   private details = new Map<DetailKind, THREE.DataTexture>()
   private plumes: { x: number; y: number; z: number; sprites: THREE.Sprite[] }[] = []
   private puffMap: THREE.DataTexture | null = null
@@ -138,9 +161,12 @@ export class ChaseRenderer {
     useCourse(sim.course)
     this.jump = sim.jump
     if (opts.quality) this.pixelRatioCap = opts.quality.pixelRatioCap
+    this.pbr = !!opts.quality?.pbr
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
-    this.textured(this.body, 'grime')
-    this.textured(this.walls, 'siding')
+    this.surface({ vertexColors: true }, 'grime', true)
+    this.bodyPair = this.pairs[this.pairs.length - 1]
+    this.surface({ vertexColors: true }, 'siding', true)
+    this.wallsPair = this.pairs[this.pairs.length - 1]
     this.canvas = this.renderer.domElement
     this.canvas.style.display = 'block'
     this.canvas.style.width = '100%'
@@ -150,10 +176,12 @@ export class ChaseRenderer {
     this.renderer.setClearColor(HORIZON)
     this.scene.fog = new THREE.Fog(HORIZON, 110, 640)
 
-    this.scene.add(new THREE.HemisphereLight(0xffdcaa, 0x3a2a26, 0.85 * LIGHT))
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.18 * LIGHT))
+    const hemi = new THREE.HemisphereLight(0xffdcaa, 0x3a2a26, 0.85 * LIGHT)
+    const ambient = new THREE.AmbientLight(0xffffff, 0.18 * LIGHT)
+    this.fill = [{ light: hemi, full: hemi.intensity }, { light: ambient, full: ambient.intensity }]
+    this.scene.add(hemi, ambient)
     const sunLight = new THREE.DirectionalLight(0xffb469, 0.95 * LIGHT)
-    sunLight.position.set(-1, 0.55, -0.45)
+    sunLight.position.copy(SUN_FROM)
     this.scene.add(sunLight)
 
     this.buildSky()
@@ -204,6 +232,7 @@ export class ChaseRenderer {
   setQuality(q: QualityLevel): void {
     this.pixelRatioCap = q.pixelRatioCap
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap))
+    this.setPbr(q.pbr)
     for (const t of this.treeMeshes) t.mesh.count = Math.max(t.minimum, Math.ceil(t.total * q.treeFraction))
     for (const c of this.coverMeshes) c.mesh.count = Math.ceil(c.total * q.coverFraction)
     this.resize()
@@ -294,6 +323,8 @@ export class ChaseRenderer {
       m.dispose()
     })
     this.details.forEach(t => t.dispose())
+    this.pairs.forEach(p => { p.plain.dispose(); p.pbr.dispose() })
+    this.envMap?.dispose()
     this.puffMap?.dispose()
     this.details.clear()
     this.shadowGeo.dispose()
@@ -306,11 +337,31 @@ export class ChaseRenderer {
   /* ---------- surface detail ---------- */
 
   /**
-   * Give a material a grain. The pattern is laid flat on whichever way a face points (floor, or
-   * either wall), measured in the mesh's own metres, and multiplied over the colour already there.
-   * Mid-grey in the pattern leaves the colour alone.
+   * A lit material, as a matched pair (see `pairs`); returns whichever of the two is in use.
+   * `kind` gives it a grain. `vertexFinish` says its meshes carry a roughness and metalness at
+   * every corner (everything merged by a Builder does).
    */
-  private textured<T extends THREE.Material>(material: T, kind: DetailKind): T {
+  private surface(params: THREE.MeshLambertMaterialParameters, kind: DetailKind | null, vertexFinish = false): THREE.Material {
+    const plain = new THREE.MeshLambertMaterial(params)
+    const pbr = new THREE.MeshStandardMaterial({
+      ...(params as THREE.MeshStandardMaterialParameters),
+      roughness: kind ? DETAIL_PBR[kind].rough : 0.92, metalness: 0, envMapIntensity: PBR_LOOK.sky,
+    })
+    if (kind) {
+      this.detail(plain, kind, false, false)
+      this.detail(pbr, kind, true, vertexFinish)
+    }
+    this.pairs.push({ plain, pbr })
+    return this.pbr ? pbr : plain
+  }
+
+  /**
+   * Give a material a grain. The pattern is laid flat on whichever way a face points (floor, or
+   * either wall), measured in the mesh's own metres. Its grey is multiplied over the colour
+   * already there (mid-grey leaves it alone). On a physically based material the same pattern
+   * also tilts the surface, so its relief catches the light, and moves its roughness.
+   */
+  private detail(material: THREE.Material, kind: DetailKind, physical: boolean, vertexFinish: boolean): void {
     let tex = this.details.get(kind)
     if (!tex) {
       tex = new THREE.DataTexture(detailPixels(kind), DETAIL_SIZE, DETAIL_SIZE, THREE.RGBAFormat)
@@ -322,23 +373,88 @@ export class ChaseRenderer {
       tex.needsUpdate = true
       this.details.set(kind, tex)
     }
-    const map = tex, scale = 1 / DETAIL_METRES[kind]
+    const map = tex, scale = 1 / DETAIL_METRES[kind], look = DETAIL_PBR[kind]
     material.onBeforeCompile = shader => {
       shader.uniforms.uDetail = { value: map }
       shader.uniforms.uDetailScale = { value: scale }
+      shader.uniforms.uDetailBump = { value: look.bump }
+      shader.uniforms.uDetailVary = { value: look.vary }
+      const axes = physical ? '\nvarying vec3 vDetailX;\nvarying vec3 vDetailY;\nvarying vec3 vDetailZ;' : ''
+      const finish = physical && vertexFinish
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying highp vec3 vDetailPos;\nvarying vec3 vDetailNrm;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetailPos = position;\nvDetailNrm = normal;')
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform float uDetailScale;\nvarying highp vec3 vDetailPos;\nvarying vec3 vDetailNrm;')
+        .replace('#include <common>', `#include <common>\nvarying highp vec3 vDetailPos;\nvarying vec3 vDetailNrm;${axes}${finish ? '\nattribute vec2 finish;\nvarying vec2 vFinish;' : ''}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vDetailPos = position;
+          vDetailNrm = normal;
+          ${finish ? 'vFinish = finish;' : ''}
+          ${physical ? `
+          // The mesh's own three directions as the camera sees them, to tilt the surface along.
+          mat3 detailTurn = mat3(1.0);
+          #ifdef USE_INSTANCING
+            detailTurn = mat3(instanceMatrix);
+          #endif
+          vDetailX = normalize(normalMatrix * detailTurn[0]);
+          vDetailY = normalize(normalMatrix * detailTurn[1]);
+          vDetailZ = normalize(normalMatrix * detailTurn[2]);` : ''}`)
+      let frag = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nuniform sampler2D uDetail;\nuniform float uDetailScale;\nuniform float uDetailBump;\nuniform float uDetailVary;\nvarying highp vec3 vDetailPos;\nvarying vec3 vDetailNrm;${axes}${finish ? '\nvarying vec2 vFinish;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           vec3 dn = abs(vDetailNrm);
-          vec2 duv = dn.y >= dn.x && dn.y >= dn.z ? vDetailPos.xz : (dn.x > dn.z ? vDetailPos.zy : vDetailPos.xy);
-          diffuseColor.rgb *= texture2D(uDetail, duv * uDetailScale).rgb * 2.0;`)
+          int detailFace = dn.y >= dn.x && dn.y >= dn.z ? 0 : (dn.x > dn.z ? 1 : 2);
+          vec2 duv = detailFace == 0 ? vDetailPos.xz : (detailFace == 1 ? vDetailPos.zy : vDetailPos.xy);
+          vec4 detail = texture2D(uDetail, duv * uDetailScale);
+          diffuseColor.rgb *= detail.b * 2.0;`)
+      if (physical) {
+        frag = frag
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = clamp(${finish ? 'vFinish.x' : 'roughnessFactor'} + (detail.b - 0.5) * uDetailVary, 0.05, 1.0);`)
+          .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+          ${finish ? 'metalnessFactor = vFinish.y;' : ''}`)
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          vec3 detailAcross = detailFace == 1 ? vDetailZ : vDetailX;
+          vec3 detailUp = detailFace == 0 ? vDetailZ : vDetailY;
+          normal = normalize(normal + (detailAcross * (detail.r * 2.0 - 1.0) + detailUp * (detail.g * 2.0 - 1.0)) * uDetailBump);`)
+      }
+      shader.fragmentShader = frag
     }
-    material.customProgramCacheKey = () => `detail-${kind}`
+    material.customProgramCacheKey = () => `detail-${kind}-${physical}-${vertexFinish}`
     material.needsUpdate = true
-    return material
+  }
+
+  /**
+   * Switch every mesh between its plain material and its physically based one. The first time,
+   * this also photographs the sky for surfaces to reflect.
+   */
+  private setPbr(on: boolean): void {
+    this.pbr = on
+    if (on === this.pbrApplied) return
+    this.pbrApplied = on
+    if (on && !this.envMap) {
+      const sky = new THREE.Scene()
+      const dome = new THREE.Mesh(this.dome.geometry, this.dome.material)
+      const sun = new THREE.Mesh(new THREE.CircleGeometry(60, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.4, 1.3), fog: false }))
+      sun.position.copy(SUN_FROM).multiplyScalar(620)
+      sun.lookAt(0, 0, 0)
+      // What is below the horizon: the land, roughly, so the undersides of things are not black.
+      const land = new THREE.Mesh(new THREE.CircleGeometry(900, 16), new THREE.MeshBasicMaterial({ color: 0x8a6a38, fog: false }))
+      land.rotation.x = -Math.PI / 2
+      land.position.y = -3
+      sky.add(dome, sun, land)
+      const pmrem = new THREE.PMREMGenerator(this.renderer)
+      this.envMap = pmrem.fromScene(sky, 0.02, 1, 3000).texture
+      pmrem.dispose()
+      sun.geometry.dispose(); sun.material.dispose(); land.geometry.dispose(); land.material.dispose()
+    }
+    this.scene.environment = on ? this.envMap : null
+    // The reflected sky lights everything a little, so the plain fill lights give way to it.
+    for (const f of this.fill) f.light.intensity = f.full * (on ? PBR_LOOK.fill : 1)
+    const swap = new Map<THREE.Material, THREE.Material>()
+    for (const p of this.pairs) swap.set(on ? p.plain : p.pbr, on ? p.pbr : p.plain)
+    this.scene.traverse(o => {
+      const mesh = o as THREE.Mesh
+      const to = mesh.material && !Array.isArray(mesh.material) ? swap.get(mesh.material) : undefined
+      if (to) mesh.material = to
+    })
   }
 
   /* ---------- placement ---------- */
@@ -467,7 +583,7 @@ export class ChaseRenderer {
         land.quad(grid[r][c], grid[r][c + 1], grid[r + 1][c], grid[r + 1][c + 1], shade(base), shade(base))
       }
     }
-    this.scene.add(land.mesh(this.textured(new THREE.MeshLambertMaterial({ vertexColors: true }), 'ground')))
+    this.scene.add(land.mesh(this.surface({ vertexColors: true }, 'ground')))
     // Small things have to stand on the land as drawn, so read the height back off the same grid.
     this.landY = (s, lat) => {
       const fr = clamp((s - S0) / STEP, 0, rows - 0.001), r = Math.floor(fr), tr = fr - r
@@ -479,7 +595,7 @@ export class ChaseRenderer {
       return near + (far - near) * tr
     }
 
-    const roadMat = this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'asphalt')
+    const roadMat = this.surface({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, 'asphalt')
     const dashMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
     const road = new Builder(), dash = new Builder()
     const RA = new THREE.Color(0x4f4239), RB = new THREE.Color(0x574a40), DC = new THREE.Color(0xe6d3a3)
@@ -640,8 +756,8 @@ export class ChaseRenderer {
   private buildTrees(): void {
     const AUTUMN = [0xb5651d, 0x9a3b1f, 0xc9a227, 0x6b7a2a, 0xa8742a]
     const STRETCH = 400
-    const leafMat = this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'foliage')
-    const woodMat = this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'grime')
+    const leafMat = this.surface({ vertexColors: true, side: THREE.DoubleSide }, 'foliage')
+    const woodMat = this.surface({ vertexColors: true, side: THREE.DoubleSide }, 'grime')
     const shapes = new Map<string, { leaf: THREE.BufferGeometry | null; wood: THREE.BufferGeometry }>()
     const geometry = (positions: number[], shades: number[]) => {
       const g = new THREE.BufferGeometry()
@@ -729,8 +845,8 @@ export class ChaseRenderer {
         this.scene.add(mesh)
       }
     }
-    const lit = this.textured(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'foliage')
-    const blades = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+    const lit = this.surface({ color: 0xffffff }, 'foliage')
+    const blades = this.surface({ color: 0xffffff, side: THREE.DoubleSide }, null)
 
     // A tuft: four blades leaning out from one root.
     const tuft = new THREE.BufferGeometry()
@@ -841,7 +957,7 @@ export class ChaseRenderer {
       if (B.open > 0) dirt.quad(near[0], near[1], far[0], far[1], i % 2 ? DA : DB)
       else dirt.quad(near[1], near[0], far[1], far[0], i % 2 ? DA : DB)
     }
-    this.scene.add(dirt.mesh(this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'ground')))
+    this.scene.add(dirt.mesh(this.surface({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, 'ground')))
 
     // The officer: dark coat, cap, one arm up with a red lantern.
     const man = new Builder()
@@ -1139,12 +1255,13 @@ export class ChaseRenderer {
   }
 
   /** Put a list of parts into a car being built: lit ones with the lamps, the rest with the body. */
-  private addParts(b: Builder, lights: Builder, parts: readonly Part[]): void {
+  private addParts(b: Builder, lights: Builder, parts: readonly Part[], paint?: number): void {
     for (const p of parts) {
       const to = p.glow ? lights : b
-      if (p.shape === 'wheel') to.add(new THREE.CylinderGeometry(p.h, p.h, p.w, 10), p.color, p.x, p.y, p.z, 0, p.ry ?? 0, Math.PI / 2)
-      else if (p.shape === 'pipe') to.add(new THREE.CylinderGeometry(p.w / 2, p.w / 2, p.h, 8), p.color, p.x, p.y, p.z, 0, 0, p.rz ?? 0)
-      else to.add(new THREE.BoxGeometry(p.w, p.h, p.d), p.color, p.x, p.y, p.z, 0, p.ry ?? 0, p.rz ?? 0)
+      const fin = finishOf(p.color, p.finish ?? (p.color === paint ? 'paint' : undefined))
+      if (p.shape === 'wheel') to.add(new THREE.CylinderGeometry(p.h, p.h, p.w, 10), p.color, p.x, p.y, p.z, 0, p.ry ?? 0, Math.PI / 2, fin)
+      else if (p.shape === 'pipe') to.add(new THREE.CylinderGeometry(p.w / 2, p.w / 2, p.h, 8), p.color, p.x, p.y, p.z, 0, 0, p.rz ?? 0, fin)
+      else to.add(new THREE.BoxGeometry(p.w, p.h, p.d), p.color, p.x, p.y, p.z, 0, p.ry ?? 0, p.rz ?? 0, fin)
     }
   }
 
@@ -1152,7 +1269,7 @@ export class ChaseRenderer {
   private buildJalopy(seed: number, color: number): THREE.Group {
     const plan = planJalopy(seed, color)
     const b = new Builder(), gl = new Builder()
-    this.addParts(b, gl, plan.parts)
+    this.addParts(b, gl, plan.parts, color)
     return this.finishCar(b, gl, 1.9, 0.85, plan.sag)
   }
 
