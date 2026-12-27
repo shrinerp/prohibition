@@ -7,6 +7,8 @@ import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import { BLOCK } from './roadblock'
 import { FRONT_REACH, planFarm, planTownBuilding, type Building, type TownKind } from './buildings'
 import { DETAIL_METRES, DETAIL_SIZE, detailPixels, type DetailKind } from './textures'
+import { SMOKE, puffAt, puffPixels, type Puff } from './smoke'
+import { treeLook, treeShape } from './treeshapes'
 import { planJalopy, playerExtras, type Part } from './jalopy'
 import { FIELD_LATS, fieldKind, planGroundCover, type CoverItem } from './groundcover'
 import type { ChaseSim, DroppedCrate } from './sim'
@@ -93,6 +95,9 @@ export class ChaseRenderer {
   /** Walls and roofs: the same as `body`, with boards and courses in place of grime. */
   private walls = new THREE.MeshLambertMaterial({ vertexColors: true })
   private details = new Map<DetailKind, THREE.DataTexture>()
+  private plumes: { x: number; y: number; z: number; sprites: THREE.Sprite[] }[] = []
+  private puffMap: THREE.DataTexture | null = null
+  private puff: Puff = { x: 0, y: 0, z: 0, size: 0, opacity: 0, turn: 0 }
   private glow = new THREE.MeshBasicMaterial({ vertexColors: true })
   private shadowMat = new THREE.MeshBasicMaterial({
     color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false,
@@ -121,10 +126,7 @@ export class ChaseRenderer {
   private pixelRatioCap = 2
   /** Vertical field of view at rest; wider on a tall, narrow screen so the whole road stays in view. */
   private baseFov = 60
-  private treeMeshes: THREE.InstancedMesh[] = []
-  private treeTotal = 0
-  /** Trees close enough to the road to be hit. These are always drawn. */
-  private treeMinimum = 0
+  private treeMeshes: { mesh: THREE.InstancedMesh; total: number; minimum: number }[] = []
   /** Ground cover, in stretches of road so what is behind the camera is not drawn. */
   private coverMeshes: { mesh: THREE.InstancedMesh; total: number }[] = []
   /** Height of the land as it is drawn, which is rougher than the smooth ground the cars use. */
@@ -202,8 +204,7 @@ export class ChaseRenderer {
   setQuality(q: QualityLevel): void {
     this.pixelRatioCap = q.pixelRatioCap
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap))
-    const count = Math.max(this.treeMinimum, Math.round(this.treeTotal * q.treeFraction))
-    for (const m of this.treeMeshes) m.count = count
+    for (const t of this.treeMeshes) t.mesh.count = Math.max(t.minimum, Math.ceil(t.total * q.treeFraction))
     for (const c of this.coverMeshes) c.mesh.count = Math.ceil(c.total * q.coverFraction)
     this.resize()
   }
@@ -219,6 +220,7 @@ export class ChaseRenderer {
     this.place(this.player.group, P.s, P.lat, -Math.atan(slip), P.steer * this.player.lean, ground(P.s, P.lat) + P.y, false, this.pitchOf(P), P.track)
     if (this.jump) this.splashFor(P, P, dt)
 
+    this.drawSmoke(clock)
     const blink = Math.floor(clock * 6) % 2
     sim.cops.forEach((c, i) => {
       const car = this.cops[i]
@@ -292,6 +294,7 @@ export class ChaseRenderer {
       m.dispose()
     })
     this.details.forEach(t => t.dispose())
+    this.puffMap?.dispose()
     this.details.clear()
     this.shadowGeo.dispose()
     this.crates.clear()
@@ -517,32 +520,7 @@ export class ChaseRenderer {
     }
 
     /* trees */
-    const flat = (g: THREE.BufferGeometry) => { const n = g.toNonIndexed(); n.computeVertexNormals(); g.dispose(); return n }
-    const coneG = flat(new THREE.ConeGeometry(1.8, 5.4, 6)); coneG.translate(0, 4.3, 0)
-    const trunkG = flat(new THREE.CylinderGeometry(0.22, 0.32, 1.9, 5)); trunkG.translate(0, 0.95, 0)
-    const n = SCENERY.trees.length
-    const cones = new THREE.InstancedMesh(coneG, this.textured(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'foliage'), n)
-    const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: 0x4a3526 }), n)
-    const dummy = new THREE.Object3D(), tint = new THREE.Color()
-    // Nearest to the road first, so lowering the drawn count drops far-off trees
-    // and never one the car could hit.
-    const ordered = [...SCENERY.trees].sort((a, b) => Math.abs(a.lat) - Math.abs(b.lat))
-    this.treeMeshes = [cones, trunks]
-    this.treeTotal = n
-    this.treeMinimum = ordered.filter(t => Math.abs(t.lat) < 14).length
-    ordered.forEach((t, i) => {
-      dummy.position.set(cx(t.s) + t.lat, ground(t.s, t.lat) - 0.3, -t.s)
-      dummy.rotation.set(0, t.rot, 0)
-      const inRiver = this.jump && t.s > JUMP.lip - 6 && t.s < JUMP_FAR + 6
-      dummy.scale.set(inRiver ? 0 : t.scale, inRiver ? 0 : t.scale * t.tall, inRiver ? 0 : t.scale)
-      dummy.updateMatrix()
-      cones.setMatrixAt(i, dummy.matrix)
-      trunks.setMatrixAt(i, dummy.matrix)
-      cones.setColorAt(i, tint.setHex(TREE_GREENS[t.tint % TREE_GREENS.length]))
-    })
-    cones.frustumCulled = false
-    trunks.frustumCulled = false
-    this.scene.add(cones, trunks)
+    this.buildTrees()
     this.buildGroundCover()
 
     /* telegraph poles (right), fence posts (left), barns, sign posts */
@@ -650,6 +628,67 @@ export class ChaseRenderer {
     const mph = Math.ceil(JUMP_MIN_SPEED * 2.237)
     this.roadSign('BRIDGE OUT', JUMP.lip - 190, 7.4)
     this.roadSign(`JUMP ${mph} MPH`, JUMP.lip - 95, 7.4)
+  }
+
+  /* ---------- trees ---------- */
+
+  /**
+   * A handful of tree shapes, each drawn many times over. Trees are sorted into stretches of road
+   * so the ones out of view are not drawn, and nearest the road first within each, so drawing
+   * fewer drops far-off trees and never one the car could hit.
+   */
+  private buildTrees(): void {
+    const AUTUMN = [0xb5651d, 0x9a3b1f, 0xc9a227, 0x6b7a2a, 0xa8742a]
+    const STRETCH = 400
+    const leafMat = this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'foliage')
+    const woodMat = this.textured(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'grime')
+    const shapes = new Map<string, { leaf: THREE.BufferGeometry | null; wood: THREE.BufferGeometry }>()
+    const geometry = (positions: number[], shades: number[]) => {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+      g.setAttribute('color', new THREE.Float32BufferAttribute(shades.flatMap(v => [v, v, v]), 3))
+      g.computeVertexNormals()
+      return g
+    }
+    const groups = new Map<string, { look: ReturnType<typeof treeLook>; trees: typeof SCENERY.trees }>()
+    for (const t of SCENERY.trees) {
+      if (this.jump && t.s > JUMP.lip - 6 && t.s < JUMP_FAR + 6) continue
+      const look = treeLook(t)
+      const key = `${look.kind}:${look.variant}:${look.near}:${Math.floor(t.s / STRETCH)}`
+      let g = groups.get(key)
+      if (!g) groups.set(key, g = { look, trees: [] })
+      g.trees.push(t)
+    }
+    const dummy = new THREE.Object3D(), tint = new THREE.Color()
+    for (const { look, trees } of groups.values()) {
+      const shapeKey = `${look.kind}:${look.variant}:${look.near}`
+      let shape = shapes.get(shapeKey)
+      if (!shape) {
+        const made = treeShape(look.kind, look.variant, look.near)
+        shapes.set(shapeKey, shape = { leaf: made.foliage.length ? geometry(made.foliage, made.foliageShade) : null, wood: geometry(made.wood, made.woodShade) })
+      }
+      trees.sort((a, b) => Math.abs(a.lat) - Math.abs(b.lat))
+      const minimum = trees.filter(t => Math.abs(t.lat) < 14).length
+      const leaf = shape.leaf ? new THREE.InstancedMesh(shape.leaf, leafMat, trees.length) : null
+      const wood = new THREE.InstancedMesh(shape.wood, woodMat, trees.length)
+      trees.forEach((t, i) => {
+        dummy.position.set(cx(t.s) + t.lat, ground(t.s, t.lat) - 0.3, -t.s)
+        dummy.rotation.set(0, t.rot, 0)
+        dummy.scale.set(t.scale, t.scale * t.tall, t.scale)
+        dummy.updateMatrix()
+        wood.setMatrixAt(i, dummy.matrix)
+        wood.setColorAt(i, tint.setHex(look.kind === 'snag' ? 0x8a8377 : look.kind === 'broadleaf' ? 0x4f3a2a : 0x4a3526))
+        if (leaf) {
+          leaf.setMatrixAt(i, dummy.matrix)
+          leaf.setColorAt(i, tint.setHex(look.kind === 'broadleaf' ? AUTUMN[(t.tint + look.variant) % AUTUMN.length] : TREE_GREENS[t.tint % 4]))
+        }
+      })
+      for (const mesh of leaf ? [leaf, wood] : [wood]) {
+        mesh.computeBoundingSphere()
+        this.treeMeshes.push({ mesh, total: trees.length, minimum })
+        this.scene.add(mesh)
+      }
+    }
   }
 
   /* ---------- ground cover ---------- */
@@ -999,10 +1038,40 @@ export class ChaseRenderer {
       const p = at(-1.9, -0.5 + (i % 2) * 0.35)
       wood.add(new THREE.CylinderGeometry(0.13, 0.13, 1.3, 5), 0x4a382b, p.x, y + 0.14 + Math.floor(i / 2) * 0.26, p.z, 0, st.turn, Math.PI / 2)
     }
-    // A thin line of smoke above the trees: what gives a still away.
-    for (let i = 0; i < 6; i++) {
-      const sz = 0.22 + i * 0.1
-      wood.box(sz, sz, sz, 0xb9ab98, pot.x + i * i * 0.07, y + 3.9 + i * 0.95, pot.z - i * 0.12, i * 0.7)
+    // Smoke above the trees: what gives a still away.
+    this.addPlume(pot.x, y + 3.5, pot.z)
+  }
+
+  /** A plume of smoke rising from (x, y, z). Moved every frame by `drawSmoke`. */
+  private addPlume(x: number, y: number, z: number): void {
+    if (!this.puffMap) {
+      this.puffMap = new THREE.DataTexture(puffPixels(64), 64, 64, THREE.RGBAFormat)
+      this.puffMap.magFilter = this.puffMap.minFilter = THREE.LinearFilter
+      this.puffMap.needsUpdate = true
+    }
+    const sprites: THREE.Sprite[] = []
+    for (let i = 0; i < SMOKE.puffs; i++) {
+      // Warm grey, lit a little by the low sun.
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.puffMap, color: 0xcdbfae, transparent: true, depthWrite: false, opacity: 0 }))
+      sprite.renderOrder = 2
+      sprites.push(sprite)
+      this.scene.add(sprite)
+    }
+    this.plumes.push({ x, y, z, sprites })
+    this.drawSmoke(0)
+  }
+
+  private drawSmoke(clock: number): void {
+    // Standing smoke for anyone who has asked for less movement.
+    const at = this.reducedMotion ? 0 : clock
+    for (const plume of this.plumes) {
+      plume.sprites.forEach((sprite, i) => {
+        const p = puffAt(i, at, this.puff)
+        sprite.position.set(plume.x + p.x, plume.y + p.y, plume.z + p.z)
+        sprite.scale.set(p.size, p.size, 1)
+        sprite.material.opacity = p.opacity
+        sprite.material.rotation = p.turn
+      })
     }
   }
 
