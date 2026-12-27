@@ -6,6 +6,7 @@ import { BILLBOARD_ARTWORK, BILLBOARD_LIMITS, billboardImageUrl, billboardLines,
 import { CLASSIC, makeCourse } from '../src/frontend/src/chase/road'
 import { BOARDS, planRoadside, type PlacedBoard } from '../src/frontend/src/chase/roadside'
 import { readPlacedBoards } from '../src/frontend/src/chase/placed'
+import { billboardFormMissing } from '../src/frontend/src/components/adminBillboardForm'
 
 const courses = [CLASSIC, ...Array.from({ length: 40 }, (_, i) => makeCourse(i + 1))]
 const placed = (n: number): PlacedBoard[] =>
@@ -317,5 +318,30 @@ describe('billboards: routes', () => {
       const res = await worker.fetch(new Request(`http://localhost/api/admin/billboards${path}`, { method }), env, ctx)
       expect(res.status, `${method} ${path}`).toBe(401)
     }
+  })
+})
+
+describe('billboards: what the admin form says is missing', () => {
+  const base = { kind: 'lettering' as const, sponsor: 'Acme', lines: ['ACME', '', ''], hasArtwork: false, maxLine: 28 }
+
+  it('says nothing when the board is ready', () => {
+    expect(billboardFormMissing(base)).toBe('')
+    expect(billboardFormMissing({ ...base, kind: 'artwork', lines: ['', '', ''], hasArtwork: true })).toBe('')
+  })
+
+  it('artwork picked but no sponsor: asks for the sponsor name', () => {
+    expect(billboardFormMissing({ ...base, kind: 'artwork', sponsor: '  ', hasArtwork: true })).toMatch(/sponsor name/i)
+    expect(billboardFormMissing({ ...base, sponsor: '' })).toMatch(/sponsor name/i)
+  })
+
+  it('asks for what goes on the board before it asks for the sponsor', () => {
+    expect(billboardFormMissing({ ...base, kind: 'artwork', sponsor: '' })).toMatch(/artwork/i)
+    expect(billboardFormMissing({ ...base, sponsor: '', lines: ['', ' ', ''] })).toMatch(/top line/i)
+    expect(billboardFormMissing({ ...base, lines: ['X'.repeat(29)] })).toMatch(/28/)
+  })
+
+  it('lettering left in the form does not stand in for artwork, nor artwork for lettering', () => {
+    expect(billboardFormMissing({ ...base, kind: 'artwork' })).toMatch(/artwork/i)
+    expect(billboardFormMissing({ ...base, lines: ['', '', ''], hasArtwork: true })).toMatch(/top line/i)
   })
 })
