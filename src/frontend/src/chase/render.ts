@@ -2,9 +2,12 @@ import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
 import { planRoadside, ROADSIDE, type Billboard, type PlacedBoard, type Still } from './roadside'
 import { paintBoard } from './boardPaint'
-import { DIRT, POLE_LAT, ROADBLOCK_ROOM, ROAD_HALF, RUN, SCENERY, clamp, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, trackSlope, useCourse, type DirtTrack } from './road'
+import { DIRT, LAT_LIMIT, POLE_LAT, ROADBLOCK_ROOM, ROAD_HALF, RUN, SCENERY, clamp, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, trackSlope, useCourse, type DirtTrack } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
 import { BLOCK } from './roadblock'
+import { FRONT_REACH, planFarm, planTownBuilding, type Building, type TownKind } from './buildings'
+import { planJalopy, playerExtras, type Part } from './jalopy'
+import { FIELD_LATS, fieldKind, planGroundCover, type CoverItem } from './groundcover'
 import type { ChaseSim, DroppedCrate } from './sim'
 import type { QualityLevel } from './quality'
 
@@ -118,6 +121,10 @@ export class ChaseRenderer {
   private treeTotal = 0
   /** Trees close enough to the road to be hit. These are always drawn. */
   private treeMinimum = 0
+  /** Ground cover, in stretches of road so what is behind the camera is not drawn. */
+  private coverMeshes: { mesh: THREE.InstancedMesh; total: number }[] = []
+  /** Height of the land as it is drawn, which is rougher than the smooth ground the cars use. */
+  private landY: (s: number, lat: number) => number = ground
 
   /** Throws if WebGL is not available. */
   constructor(private host: HTMLElement, sim: ChaseSim, opts: { reducedMotion?: boolean; quality?: QualityLevel; placed?: readonly PlacedBoard[] } = {}) {
@@ -154,11 +161,12 @@ export class ChaseRenderer {
       this.cops.push(car)
       this.scene.add(car.group)
     }
-    for (const t of sim.traffic) {
-      const car = this.buildSedan(TRAFFIC_COLORS[t.color % TRAFFIC_COLORS.length], false)
-      this.traffic.push(car.group)
-      this.scene.add(car.group)
-    }
+    sim.traffic.forEach((t, i) => {
+      // No two alike, and a different lot on the road every chase.
+      const car = this.buildJalopy((sim.params.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, TRAFFIC_COLORS[t.color % TRAFFIC_COLORS.length])
+      this.traffic.push(car)
+      this.scene.add(car)
+    })
     if (opts.quality) this.setQuality(opts.quality)
     this.resize()
   }
@@ -190,6 +198,7 @@ export class ChaseRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatioCap))
     const count = Math.max(this.treeMinimum, Math.round(this.treeTotal * q.treeFraction))
     for (const m of this.treeMeshes) m.count = count
+    for (const c of this.coverMeshes) c.mesh.count = Math.ceil(c.total * q.coverFraction)
     this.resize()
   }
 
@@ -363,7 +372,6 @@ export class ChaseRenderer {
     const course = currentCourse()
     // The classic course keeps the fields it has always had; other courses get their own.
     const R = rng(course.seed === null ? 1920 : course.scenerySeed ^ 0x51f15e)
-    const fieldShift = course.seed === null ? 0 : course.scenerySeed % 97
     // Where a dirt road runs, the land's columns on that side are moved to sit either side of it,
     // so the ground is drawn level under the track however far from the highway it has got.
     const SIDE = [6.5, 10, 16, 26, 40, 62, 95, 150, 230]
@@ -377,7 +385,7 @@ export class ChaseRenderer {
       const i = SIDE.indexOf(Math.abs(lat))
       return { lat: t.side * (SIDE[i] + (moved[i] - SIDE[i]) * w), rough: 1 - w }
     }
-    const LATS = [-230, -150, -95, -62, -40, -26, -16, -10, -6.5, 6.5, 10, 16, 26, 40, 62, 95, 150, 230]
+    const LATS = FIELD_LATS
     const S0 = -90, S1 = RUN + 440, STEP = 5
     const rows = Math.ceil((S1 - S0) / STEP)
     const grid: THREE.Vector3[][] = []
@@ -406,11 +414,21 @@ export class ChaseRenderer {
         let base: THREE.Color
         if (mid < 11) base = VERGE
         else if (mid > 120) base = HILL
-        else base = FIELDS[(((Math.floor(s / 70) * 7 + c * 13 + fieldShift) % FIELDS.length) + FIELDS.length) % FIELDS.length]
+        else base = FIELDS[fieldKind(course, s, c)]
         land.quad(grid[r][c], grid[r][c + 1], grid[r + 1][c], grid[r + 1][c + 1], shade(base), shade(base))
       }
     }
     this.scene.add(land.mesh(this.body))
+    // Small things have to stand on the land as drawn, so read the height back off the same grid.
+    this.landY = (s, lat) => {
+      const fr = clamp((s - S0) / STEP, 0, rows - 0.001), r = Math.floor(fr), tr = fr - r
+      let c = 0
+      while (c < LATS.length - 2 && lat > LATS[c + 1]) c++
+      const tc = clamp((lat - LATS[c]) / (LATS[c + 1] - LATS[c]), 0, 1)
+      const near = grid[r][c].y + (grid[r][c + 1].y - grid[r][c].y) * tc
+      const far = grid[r + 1][c].y + (grid[r + 1][c + 1].y - grid[r + 1][c].y) * tc
+      return near + (far - near) * tr
+    }
 
     const roadMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     const dashMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
@@ -479,6 +497,7 @@ export class ChaseRenderer {
     cones.frustumCulled = false
     trunks.frustumCulled = false
     this.scene.add(cones, trunks)
+    this.buildGroundCover()
 
     /* telegraph poles (right), fence posts (left), barns, sign posts */
     const props = new Builder()
@@ -496,13 +515,18 @@ export class ChaseRenderer {
       const p = onRoad(s, -7.3)
       props.box(0.14, 1.0, 0.14, 0x4a382b, p.x, p.y + 0.5, p.z)
     }
+    // Farms: a barn, and sometimes a house and a crib with it. No two the same.
+    const farmLit = new Builder()
     for (let i = 0; i < 9; i++) {
       const s = 470 + i * 95 + R() * 40, side = i % 2 ? 1 : -1, lat = side * (30 + R() * 38)
-      const x = cx(s) + lat, y = ground(s, lat), z = -s, ry = R() * 1.2
-      props.box(8, 5, 11, 0x7a3226, x, y + 2.2, z, ry)
-      props.add(new THREE.ConeGeometry(7.6, 3.4, 4), 0x2f2622, x, y + 6.4, z, 0, ry + Math.PI / 4, 0)
-      if (i % 3 === 0) props.add(new THREE.CylinderGeometry(1.6, 1.6, 9, 7), 0x8a7f6a, x + 7 * Math.cos(ry), y + 4, z - 7 * Math.sin(ry))
+      const ry = R() * 1.2 + (side < 0 ? Math.PI : 0)
+      for (const { building, dx, dz } of planFarm((course.scenerySeed + i * 7919) >>> 0)) {
+        const ox = dx * Math.cos(ry) + dz * Math.sin(ry), oz = -dx * Math.sin(ry) + dz * Math.cos(ry)
+        const fs = s - oz, fl = lat + ox
+        this.addBuilding(props, farmLit, building, cx(s) + fl, this.landY(fs, fl) - 0.3, -fs, ry)
+      }
     }
+    if (!farmLit.empty) this.scene.add(farmLit.mesh(this.glow))
     for (const side of [-1, 1]) {
       const p = onRoad(RUN, side * 6.9)
       props.box(0.4, 7, 0.4, 0x2f2622, p.x, p.y + 3.5, p.z)
@@ -579,6 +603,96 @@ export class ChaseRenderer {
     const mph = Math.ceil(JUMP_MIN_SPEED * 2.237)
     this.roadSign('BRIDGE OUT', JUMP.lip - 190, 7.4)
     this.roadSign(`JUMP ${mph} MPH`, JUMP.lip - 95, 7.4)
+  }
+
+  /* ---------- ground cover ---------- */
+
+  /**
+   * Grass, hedges, corn shocks and stones, and the wires between the telegraph poles. Each kind is
+   * one shape drawn many times over, split into stretches of road so the ones out of view cost nothing.
+   */
+  private buildGroundCover(): void {
+    const course = currentCourse()
+    const plan = planGroundCover(course)
+    const flat = (g: THREE.BufferGeometry) => { const n = g.index ? g.toNonIndexed() : g; n.computeVertexNormals(); if (n !== g) g.dispose(); return n }
+    const inRiver = (s: number) => this.jump && s > JUMP.lip - 6 && s < JUMP_FAR + 6
+    const STRETCH = 260
+    const dummy = new THREE.Object3D(), tint = new THREE.Color()
+    const sow = (items: CoverItem[], geo: THREE.BufferGeometry, colors: number[], sink: number, material: THREE.Material) => {
+      const stretches = new Map<number, CoverItem[]>()
+      for (const it of items) {
+        if (inRiver(it.s)) continue
+        const k = Math.floor(it.s / STRETCH)
+        let list = stretches.get(k)
+        if (!list) stretches.set(k, list = [])
+        list.push(it)
+      }
+      for (const list of stretches.values()) {
+        // Each stretch shares the one shape and the one material.
+        const mesh = new THREE.InstancedMesh(geo, material, list.length)
+        list.forEach((it, i) => {
+          dummy.position.set(cx(it.s) + it.lat, this.landY(it.s, it.lat) - sink * it.scale, -it.s)
+          dummy.rotation.set(0, it.rot, 0)
+          dummy.scale.set(it.scale, it.scale * it.tall, it.scale)
+          dummy.updateMatrix()
+          mesh.setMatrixAt(i, dummy.matrix)
+          mesh.setColorAt(i, tint.setHex(colors[it.tint % colors.length]))
+        })
+        mesh.computeBoundingSphere()
+        this.coverMeshes.push({ mesh, total: list.length })
+        this.scene.add(mesh)
+      }
+    }
+    const lit = new THREE.MeshLambertMaterial({ color: 0xffffff })
+    const blades = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+
+    // A tuft: four blades leaning out from one root.
+    const tuft = new THREE.BufferGeometry()
+    const pts: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4, lean = 0.22 + (i % 2) * 0.14, h = 0.5 + (i % 3) * 0.14
+      const cxa = Math.cos(a), sza = Math.sin(a)
+      pts.push(-sza * 0.09, 0, cxa * 0.09, sza * 0.09, 0, -cxa * 0.09, cxa * lean, h, sza * lean)
+    }
+    tuft.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
+    tuft.computeVertexNormals()
+    sow(plan.tufts, tuft, [0x8f7d3a, 0xa38f45, 0x746c33, 0xb39c4e], 0.03, blades)
+
+    const bush = flat(new THREE.IcosahedronGeometry(1, 0)); bush.scale(1.05, 0.8, 1.05); bush.translate(0, 0.55, 0)
+    sow(plan.bushes, bush, [0x4c5a2c, 0x5d6030, 0x7a5a2a, 0x6b4226], 0.3, lit)
+
+    const shock = flat(new THREE.ConeGeometry(0.8, 2.1, 7)); shock.translate(0, 1.05, 0)
+    sow(plan.shocks, shock, [0xc9a24a, 0xb8923f], 0.25, lit)
+
+    const rock = flat(new THREE.DodecahedronGeometry(0.6, 0)); rock.scale(1.2, 0.7, 1); rock.translate(0, 0.12, 0)
+    sow(plan.rocks, rock, [0x6b6257, 0x7a6f60, 0x5a5048], 0.1, lit)
+
+    // Two wires from each pole to the next, sagging between them. A missing pole breaks the line.
+    const poles = SCENERY.poles.filter(p => !inRiver(p.s))
+    const spans: [THREE.Vector3, THREE.Vector3][] = []
+    for (let i = 0; i + 1 < poles.length; i++) {
+      if (poles[i + 1].s - poles[i].s > 50) continue
+      for (const arm of [-0.8, 0.8]) {
+        const a = onRoad(poles[i].s, POLE_LAT + arm, 6.95), b = onRoad(poles[i + 1].s, POLE_LAT + arm, 6.95)
+        const PARTS = 5
+        for (let k = 0; k < PARTS; k++) {
+          const at = (t: number) => a.clone().lerp(b, t).setY(a.y + (b.y - a.y) * t - 0.9 * 4 * t * (1 - t))
+          spans.push([at(k / PARTS), at((k + 1) / PARTS)])
+        }
+      }
+    }
+    if (spans.length) {
+      const wire = new THREE.InstancedMesh(new THREE.BoxGeometry(0.035, 0.035, 1), new THREE.MeshBasicMaterial({ color: 0x241c18 }), spans.length)
+      spans.forEach(([a, b], i) => {
+        dummy.position.copy(a).add(b).multiplyScalar(0.5)
+        dummy.scale.set(1, 1, a.distanceTo(b))
+        dummy.lookAt(b)
+        dummy.updateMatrix()
+        wire.setMatrixAt(i, dummy.matrix)
+      })
+      wire.frustumCulled = false
+      this.scene.add(wire)
+    }
   }
 
   /* ---------- the roadblock ---------- */
@@ -845,27 +959,48 @@ export class ChaseRenderer {
     }
   }
 
-  /** Buildings by the police stop; more and taller in bigger cities. */
+  /** Put a building's parts into the scene's meshes, standing at (x, y, z) and turned by `ry`. */
+  private addBuilding(b: Builder, lit: Builder, plan: Building, x: number, y: number, z: number, ry: number): void {
+    const stand = new THREE.Matrix4().makeRotationY(ry).setPosition(x, y, z)
+    const local = new THREE.Matrix4(), turn = new THREE.Euler()
+    for (const p of plan.parts) {
+      let geo: THREE.BufferGeometry
+      if (p.shape === 'box') geo = new THREE.BoxGeometry(p.w, p.h, p.d)
+      else if (p.shape === 'cyl') geo = new THREE.CylinderGeometry(p.w / 2, p.w / 2, p.h, 10)
+      else if (p.shape === 'cone') geo = new THREE.ConeGeometry(p.w / 2, p.h, 10)
+      else if (p.shape === 'pyramid') { geo = new THREE.ConeGeometry(p.w * Math.SQRT1_2, p.h, 4); geo.rotateY(Math.PI / 4) }
+      else {
+        // A roof: a three-sided bar on its side, point up, stretched to the span and the rise.
+        geo = new THREE.CylinderGeometry(1, 1, p.d, 3)
+        geo.rotateX(-Math.PI / 2)
+        geo.scale(p.w / Math.sqrt(3), p.h / 1.5, 1)
+        geo.translate(0, p.h / 3, 0)
+      }
+      local.makeRotationFromEuler(turn.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0)).setPosition(p.x, p.y, p.z)
+      geo.applyMatrix4(local).applyMatrix4(stand)
+      ;(p.glow ? lit : b).add(geo, p.color, 0, 0, 0)
+    }
+  }
+
+  /** The town by the police stop: more of it, and taller, in bigger cities. Every building is put together from parts. */
   private buildTown(sim: ChaseSim): void {
     const tier = sim.params.populationTier
     const count = CHASE_BUILDINGS[tier] ?? 0
     if (!count) return
     const R = rng((sim.params.seed ^ 0x51ed) >>> 0)
-    const BRICK = [0x6e3b2c, 0x7b5a43, 0x5d4a45, 0x8a6a4c, 0x4c3a36]
-    const extra = tier === 'major' ? 13 : tier === 'large' ? 9 : 5
     const b = new Builder(), lit = new Builder()
+    // Each side of the street is built outwards from the stop, one frontage after the next.
+    const next: Record<number, number> = { [-1]: -2, 1: -2 }
+    const once: TownKind[] = []
     for (let i = 0; i < count; i++) {
       const side = i % 2 ? 1 : -1
-      const s = 4 + Math.floor(i / 2) * 15 + R() * 4
-      const w = 7 + R() * 3, d = 9 + R() * 4, h = 6 + R() * extra
-      const lat = side * (12.6 + w / 2 + R() * 2.5)
-      const x = cx(s) + lat, y = hy(s) - 1, z = -s
-      b.box(w, h, d, BRICK[Math.floor(R() * BRICK.length)], x, y + h / 2, z).box(w + 0.5, 0.4, d + 0.5, 0x2c2421, x, y + h, z)
-      for (let fy = 2.6; fy < h - 1.2; fy += 2.6) {
-        for (let k = -1; k <= 1; k++) {
-          if (R() < 0.55) lit.box(0.08, 1.1, 0.8, 0xf3c56c, x - side * (w / 2 + 0.03), y + fy, z + k * (d / 3.4))
-        }
-      }
+      const plan = planTownBuilding((sim.params.seed + i * 7919) >>> 0, tier, once)
+      if (plan.kind === 'church' || plan.kind === 'station') once.push(plan.kind)
+      const s = next[side] + plan.halfFront
+      next[side] = s + plan.halfFront + 0.6 + R() * 2.4
+      // Far enough back that nothing on its front is where a car can be.
+      const lat = side * (LAT_LIMIT + 0.6 + FRONT_REACH + plan.halfDepth + R() * 2.2)
+      this.addBuilding(b, lit, plan, cx(s) + lat, hy(s) - 0.1, -s, side > 0 ? 0 : Math.PI)
     }
     this.scene.add(b.mesh(this.body))
     if (!lit.empty) this.scene.add(lit.mesh(this.glow))
@@ -873,16 +1008,36 @@ export class ChaseRenderer {
 
   /* ---------- cars ---------- */
 
-  private finishCar(b: Builder, lights: Builder, halfLen: number, shadowWid: number): THREE.Group {
+  private finishCar(b: Builder, lights: Builder, halfLen: number, shadowWid: number, sag = 0): THREE.Group {
     const g = new THREE.Group()
-    g.add(b.mesh(this.body))
-    if (!lights.empty) g.add(lights.mesh(this.glow))
+    const body = b.mesh(this.body)
+    body.rotation.z = sag
+    g.add(body)
+    if (!lights.empty) { const lamps = lights.mesh(this.glow); lamps.rotation.z = sag; g.add(lamps) }
     const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat)
     shadow.rotation.x = -Math.PI / 2
     shadow.position.y = 0.05
     shadow.scale.set(shadowWid * 1.45, halfLen * 1.15, 1)
     g.add(shadow)
     return g
+  }
+
+  /** Put a list of parts into a car being built: lit ones with the lamps, the rest with the body. */
+  private addParts(b: Builder, lights: Builder, parts: readonly Part[]): void {
+    for (const p of parts) {
+      const to = p.glow ? lights : b
+      if (p.shape === 'wheel') to.add(new THREE.CylinderGeometry(p.h, p.h, p.w, 10), p.color, p.x, p.y, p.z, 0, 0, Math.PI / 2)
+      else if (p.shape === 'pipe') to.add(new THREE.CylinderGeometry(p.w / 2, p.w / 2, p.h, 8), p.color, p.x, p.y, p.z, 0, 0, p.rz ?? 0)
+      else to.add(new THREE.BoxGeometry(p.w, p.h, p.d), p.color, p.x, p.y, p.z, 0, p.ry ?? 0, p.rz ?? 0)
+    }
+  }
+
+  /** A car on the road that is not the law's: cobbled together, every one different. */
+  private buildJalopy(seed: number, color: number): THREE.Group {
+    const plan = planJalopy(seed, color)
+    const b = new Builder(), gl = new Builder()
+    this.addParts(b, gl, plan.parts)
+    return this.finishCar(b, gl, 1.9, 0.85, plan.sag)
   }
 
   private buildSedan(color: number, police: boolean): { group: THREE.Group; lamp: PoliceCar['lamp'] | null } {
@@ -963,6 +1118,7 @@ export class ChaseRenderer {
         .box(0.16, 0.12, 0.06, 0xe0452c, -0.6, 0.72, 1.95).box(0.16, 0.12, 0.06, 0xe0452c, 0.6, 0.72, 1.95)
       for (const y of [1.1, 1.62]) for (const z of [0.8, 1.45]) for (const x of [-0.36, 0.36]) slots.push([x, y, z])
     }
+    this.addParts(b, gl, playerExtras(type))
     const group = this.finishCar(b, gl, spec.halfLen, shadowWid)
     const crates = slots.map(p => {
       const m = new Builder().box(0.5, 0.5, 0.5, 0xb0803f, 0, 0, 0).box(0.52, 0.1, 0.52, 0x7d5527, 0, 0.12, 0).mesh(this.body)

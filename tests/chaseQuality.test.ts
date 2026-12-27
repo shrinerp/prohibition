@@ -15,6 +15,7 @@ describe('QUALITY_LEVELS', () => {
     for (let i = 1; i < QUALITY_LEVELS.length; i++) {
       expect(QUALITY_LEVELS[i].pixelRatioCap).toBeLessThanOrEqual(QUALITY_LEVELS[i - 1].pixelRatioCap)
       expect(QUALITY_LEVELS[i].treeFraction).toBeLessThanOrEqual(QUALITY_LEVELS[i - 1].treeFraction)
+      expect(QUALITY_LEVELS[i].coverFraction).toBeLessThanOrEqual(QUALITY_LEVELS[i - 1].coverFraction)
     }
     expect(QUALITY_LEVELS[QUALITY_LEVELS.length - 1].treeFraction).toBeGreaterThan(0)
   })
