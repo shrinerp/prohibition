@@ -1,6 +1,6 @@
 /**
  * Drawing quality for the chase. Quality only changes what is drawn — pixel
- * density and how many distant trees — never the simulation, so a slow phone
+ * density, how many distant trees and how much ground cover — never the simulation, so a slow phone
  * plays exactly the same chase as a fast one.
  */
 
@@ -9,14 +9,16 @@ export interface QualityLevel {
   pixelRatioCap: number
   /** Share of the scenery trees that are drawn (the nearest to the road first). */
   treeFraction: number
+  /** Share of the ground cover (grass, hedges, shocks, stones) that is drawn, nearest the road first. */
+  coverFraction: number
 }
 
 /** Best first. The governor only ever moves down this list. */
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { pixelRatioCap: 2,    treeFraction: 1 },
-  { pixelRatioCap: 1.5,  treeFraction: 1 },
-  { pixelRatioCap: 1,    treeFraction: 0.7 },
-  { pixelRatioCap: 0.75, treeFraction: 0.4 },
+  { pixelRatioCap: 2,    treeFraction: 1,   coverFraction: 1 },
+  { pixelRatioCap: 1.5,  treeFraction: 1,   coverFraction: 1 },
+  { pixelRatioCap: 1,    treeFraction: 0.7, coverFraction: 0.55 },
+  { pixelRatioCap: 0.75, treeFraction: 0.4, coverFraction: 0.2 },
 ]
 
 const WARMUP_FRAMES = 30       // shader compiles and first uploads are not representative
