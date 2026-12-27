@@ -60,6 +60,35 @@ Things the table shows that are not intended:
 - **Dumping freely sometimes does worse than driving carefully** at mid heat (Workhorse and truck, full load). The scripted driver throws crates before it needs to; a person would not.
 - **Heat 85 and heat 100 play almost the same.** Most of the difficulty arrives with the third police car at 70.
 
+## The roadblock
+
+From 50 heat the match road has a police roadblock at 890 m (`BLOCK` in `src/frontend/src/chase/roadblock.ts`). It was tuned to change *how* the last stretch is driven, not how often a chase is won. Escape % at empty / half / full load, small and major cities pooled, 50 chases per figure:
+
+| Vehicle | Heat | Novice, no roadblock | Novice, roadblock | Careful, no roadblock | Careful, roadblock |
+|---|---|---|---|---|---|
+| Workhorse | 50 | 16 / 84 / 50 | 24 / 78 / 38 | 96 / 100 / 82 | 96 / 98 / 60 |
+|  | 85 | 10 / 34 / 16 | 20 / 46 / 6 | 98 / 48 / 32 | 98 / 74 / 36 |
+|  | 100 | 14 / 22 / 10 | 20 / 36 / 12 | 98 / 48 / 24 | 98 / 70 / 30 |
+| Roadster | 50 | 14 / 68 / 60 | 28 / 70 / 44 | 94 / 96 / 80 | 96 / 98 / 96 |
+|  | 85 | 6 / 34 / 12 | 20 / 34 / 10 | 94 / 82 / 20 | 94 / 84 / 60 |
+|  | 100 | 8 / 36 / 14 | 16 / 48 / 10 | 94 / 70 / 34 | 94 / 72 / 24 |
+| Truck | 50 | 10 / 60 / 32 | 10 / 50 / 12 | 88 / 86 / 50 | 94 / 84 / 36 |
+|  | 85 | 6 / 4 / 2 | 6 / 10 / 0 | 88 / 38 / 12 | 94 / 60 / 10 |
+|  | 100 | 6 / 6 / 4 | 4 / 2 / 0 | 88 / 30 / 10 | 94 / 34 / 8 |
+| Whiskey Runner | 50 | 18 / 70 / 54 | 34 / 66 / 70 | 98 / 100 / 84 | 96 / 98 / 84 |
+|  | 85 | 4 / 48 / 40 | 6 / 52 / 64 | 96 / 88 / 66 | 92 / 94 / 70 |
+|  | 100 | 6 / 34 / 34 | 8 / 34 / 68 | 96 / 90 / 76 | 92 / 96 / 78 |
+
+What moved it, in the order it was found:
+
+- **Police crawl round the block** (`copPassSpeed`, 15.5 m/s). This is the main dial: at 13 the roadblock was worth ten points of escape at high heat, at 18 it cost an empty truck half its escapes. Each police car takes its own line on the verge (`copVergeSpread`) so one dropped crate does not stop all three.
+- **The open verge is quicker than open country** (`vergeSpeed` 55% against `offRoadSpeed` 40%). At 40% the motorcycle, which can only go round, was caught there about half the time.
+- **Traffic on the far side is held well back** (`trafficHeldBeyond`, 68 m). Held close, it stood exactly where a driver comes back onto the paving.
+- **Ramming keeps 60% of speed through the gap and 40% through the side of a car.** A full load is still the hard case: the full Workhorse and truck at heat 50 are the figures that fell most.
+- **A full roadster cannot reach its ramming speed** (55 mph against 60). It has to throw about half its load or go round. Intended, like the full truck at the river.
+
+The scripted drivers ram when they are comfortably over the speed and otherwise go round; they never hit the officer. The figures elsewhere in this file were measured before the roadblock, so at heat 50 and above read them alongside this table.
+
 ## Decisions
 
 - **Heat for escaping in a chase: +10** (`CHASE.escapeHeat`). The dice stay at +5. A chase is won far more often than a dice roll, so it costs more heat, and repeated chases push a player toward three police cars.
@@ -90,6 +119,8 @@ Speeds live in `src/game/chase.ts` (`CHASE`) and are copied in `src/frontend/src
 npx vitest run tests/chaseBalance.test.ts                  # the guard rails (about a second)
 CHASE_REPORT=1 npx vitest run tests/chaseBalance.test.ts   # prints the table above (about a minute)
 ```
+
+`tests/chaseRoadblock.test.ts` holds the roadblock to the same standard: every vehicle has a way past, and with it out a careful driver still escapes at least three times in four.
 
 `tests/chaseBalance.test.ts` fails if an unsteered car ever escapes, if any vehicle cannot escape with clean driving at heat 0, 50 or 100, if a full load cannot be driven away at low heat, or if high heat stops costing cargo.
 

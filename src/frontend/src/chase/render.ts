@@ -2,8 +2,9 @@ import * as THREE from 'three'
 import { CHASE_BUILDINGS, CHASE_VEHICLES } from './constants'
 import { planRoadside, ROADSIDE, type Billboard, type PlacedBoard, type Still } from './roadside'
 import { paintBoard } from './boardPaint'
-import { DIRT, POLE_LAT, ROAD_HALF, RUN, SCENERY, clamp, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, trackSlope, useCourse, type DirtTrack } from './road'
+import { DIRT, POLE_LAT, ROADBLOCK_ROOM, ROAD_HALF, RUN, SCENERY, clamp, currentCourse, cx, dcx, dhy, ground, hy, rng, smooth, trackLat, trackSlope, useCourse, type DirtTrack } from './road'
 import { JUMP, JUMP_END, JUMP_FAR, JUMP_MIN_SPEED, JUMP_START } from './jump'
+import { BLOCK } from './roadblock'
 import type { ChaseSim, DroppedCrate } from './sim'
 import type { QualityLevel } from './quality'
 
@@ -104,6 +105,9 @@ export class ChaseRenderer {
   private camOnTrack = 0
   private camOnTrackVel = 0
   private jump = false
+  /** The two police cars across the road, and the officer flagging traffic down before them. */
+  private blockCars: { car: PoliceCar; side: 1 | -1 }[] = []
+  private flagman: { group: THREE.Group; arm: THREE.Mesh } | null = null
   private splashes: { mesh: THREE.Mesh; age: number }[] = []
   private wasWet = new Map<object, boolean>()
   private reducedMotion: boolean
@@ -141,6 +145,7 @@ export class ChaseRenderer {
     this.buildWorld()
     this.buildTown(sim)
     this.buildRoadside(sim, opts.placed ?? [])
+    if (sim.block) this.buildRoadblock(sim)
 
     this.player = this.buildPlayer(sim.vehicle)
     this.scene.add(this.player.group)
@@ -213,6 +218,7 @@ export class ChaseRenderer {
       g.visible = rel > -50 && rel < 660
       if (g.visible) this.place(g, t.s, t.lat, (t.dir < 0 ? Math.PI : 0) + t.spin, 0, undefined, t.dir < 0)
     })
+    if (sim.block) this.drawRoadblock(sim, clock, blink)
     for (const d of sim.crates) {
       let m = this.crates.get(d)
       if (!m) {
@@ -485,6 +491,8 @@ export class ChaseRenderer {
     for (let s = 430; s < RUN + 380; s += 8) {
       if (course.tracks.some(t => t.side === -1 && s > t.from && s < t.to && Math.abs((trackLat(t, s) as number) + 7.3) < DIRT.halfWidth + 1)) continue
       if (this.jump && s > JUMP.lip - 6 && s < JUMP_FAR + 6) continue
+      // No fence where a roadblock's verge is driven.
+      if (course.roadblock && Math.abs(s - course.roadblock.s) < ROADBLOCK_ROOM.cleared) continue
       const p = onRoad(s, -7.3)
       props.box(0.14, 1.0, 0.14, 0x4a382b, p.x, p.y + 0.5, p.z)
     }
@@ -571,6 +579,130 @@ export class ChaseRenderer {
     const mph = Math.ceil(JUMP_MIN_SPEED * 2.237)
     this.roadSign('BRIDGE OUT', JUMP.lip - 190, 7.4)
     this.roadSign(`JUMP ${mph} MPH`, JUMP.lip - 95, 7.4)
+  }
+
+  /* ---------- the roadblock ---------- */
+
+  /**
+   * Two police cars nose to nose across the paving, sawhorses and a wagon closing one verge, the
+   * other verge worn to dirt by everyone waved round, and an officer in the road before it all.
+   */
+  private buildRoadblock(sim: ChaseSim): void {
+    const B = sim.block
+    if (!B) return
+    for (const side of [-1, 1] as const) {
+      const car = this.buildSedan(0x17161b, true) as PoliceCar
+      this.blockCars.push({ car, side })
+      this.scene.add(car.group)
+    }
+    const yaw = -Math.atan(dcx(B.s))
+    const fixed = new Builder(), lit = new Builder()
+    const at = (ds: number, lat: number) => v3(cx(B.s + ds) + lat, ground(B.s + ds, lat), -(B.s + ds))
+    const WHITE = 0xe9e2cf, POST = 0x2f2622
+    /** A striped plank on two trestles, with a red lantern hung on it. */
+    const sawhorse = (ds: number, lat: number, width: number) => {
+      const p = at(ds, lat)
+      fixed.box(width, 0.22, 0.12, WHITE, p.x, p.y + 1.0, p.z, yaw)
+      for (let k = -1; k <= 1; k++) fixed.box(width / 7, 0.23, 0.13, 0xb3261a, p.x + Math.cos(yaw) * k * width * 0.29, p.y + 1.0, p.z - Math.sin(yaw) * k * width * 0.29, yaw)
+      for (const e of [-1, 1]) {
+        const q = at(ds, lat + e * (width / 2 - 0.2))
+        fixed.box(0.1, 1.05, 0.55, POST, q.x, q.y + 0.52, q.z, yaw)
+      }
+      lit.box(0.2, 0.26, 0.2, 0xff5a2a, p.x, p.y + 1.28, p.z)
+    }
+    // The strip of paving between the cars and the open verge, and the whole of the other side.
+    sawhorse(0, B.open * 4.55, 1.3)
+    sawhorse(0, -B.open * 4.5, 1.2)
+    sawhorse(1.5, -B.open * 9.9, 2.2)
+    // The wagon, side on across the closed verge.
+    const w = at(0, -B.open * 7.1)
+    const along = Math.cos(yaw), back = -Math.sin(yaw)
+    const part = (wid: number, h: number, dep: number, color: number, dx: number, up: number) =>
+      fixed.box(wid, h, dep, color, w.x + along * dx * -B.open, w.y + up, w.z + back * dx * -B.open, yaw)
+    part(3.6, 0.22, 1.7, DARK, 0, 0.75)
+    part(2.4, 1.7, 1.75, 0x17161b, 0.55, 1.7)
+    part(1.0, 0.75, 1.5, 0x17161b, -1.25, 1.2)
+    part(0.1, 0.5, 1.2, WHITE, 0.55, 1.8)
+    part(2.5, 0.1, 1.85, DARK, 0.55, 2.6)
+    for (const dx of [-1.25, 1.15]) for (const dz of [-0.82, 0.82]) {
+      fixed.add(new THREE.CylinderGeometry(0.5, 0.5, 0.2, 10), 0x171311, w.x + along * dx * -B.open + Math.sin(yaw) * dz, w.y + 0.5, w.z + back * dx * -B.open - Math.cos(yaw) * dz, Math.PI / 2, yaw, 0)
+    }
+    this.scene.add(fixed.mesh(this.body), lit.mesh(this.glow))
+
+    // The open verge, driven to bare dirt.
+    const dirt = new Builder()
+    const DA = new THREE.Color(0x9b7a4c), DB = new THREE.Color(0x8c6d43)
+    const R = BLOCK.vergeReach
+    for (let ds = -R, i = 0; ds < R; ds += 4, i++) {
+      const wide = (d: number) => 0.5 + 3.2 * smooth(Math.min(d + R, R - d) / 14)
+      const a = B.open * (ROAD_HALF - 0.1), w0 = wide(ds), w1 = wide(ds + 4)
+      const near = [at(ds, a), at(ds, a + B.open * w0)], far = [at(ds + 4, a), at(ds + 4, a + B.open * w1)]
+      for (const p of [...near, ...far]) p.y += 0.12
+      if (B.open > 0) dirt.quad(near[0], near[1], far[0], far[1], i % 2 ? DA : DB)
+      else dirt.quad(near[1], near[0], far[1], far[0], i % 2 ? DA : DB)
+    }
+    this.scene.add(dirt.mesh(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })))
+
+    // The officer: dark coat, cap, one arm up with a red lantern.
+    const man = new Builder()
+    man.box(0.18, 0.85, 0.2, 0x14161c, -0.13, 0.43, 0).box(0.18, 0.85, 0.2, 0x14161c, 0.13, 0.43, 0)
+      .box(0.52, 0.75, 0.3, 0x1c2233, 0, 1.22, 0)
+      .box(0.14, 0.62, 0.16, 0x1c2233, 0.34, 1.25, 0)
+      .box(0.26, 0.26, 0.26, SKIN, 0, 1.74, 0)
+      .box(0.34, 0.1, 0.36, 0x14161c, 0, 1.9, 0).box(0.3, 0.05, 0.14, 0x14161c, 0, 1.86, -0.2)
+      .box(0.1, 0.1, 0.06, BRASS, 0, 1.4, -0.16)
+    const group = new THREE.Group()
+    group.add(man.mesh(this.body))
+    const arm = new Builder().box(0.14, 0.7, 0.16, 0x1c2233, 0, 0.35, 0).mesh(this.body)
+    arm.position.set(-0.34, 1.5, 0)
+    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.28, 0.2), new THREE.MeshBasicMaterial({ color: 0xff3b2a }))
+    lantern.position.set(0, 0.82, 0)
+    arm.add(lantern)
+    group.add(arm)
+    const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat)
+    shadow.rotation.x = -Math.PI / 2
+    shadow.position.y = 0.05
+    shadow.scale.set(0.5, 0.4, 1)
+    group.add(shadow)
+    this.flagman = { group, arm }
+    this.scene.add(group)
+
+    this.roadSign('POLICE AHEAD', B.s - 205, 7.4)
+    this.roadSign('ROAD CLOSED', B.s - 120, 7.4)
+  }
+
+  /** The cars stand across the road until rammed, then are thrown aside; the officer waves, jumps clear, or is down. */
+  private drawRoadblock(sim: ChaseSim, clock: number, blink: number): void {
+    const B = sim.block
+    if (!B) return
+    const near = Math.abs(B.s - sim.player.s) < 660
+    // How far the wreck has been thrown: quick at first, settled within a second.
+    const t = B.smashed ? Math.min(1, (sim.time - B.smashedAt) / 0.9) : 0
+    const k = 1 - (1 - t) * (1 - t)
+    for (const { car, side } of this.blockCars) {
+      car.group.visible = near
+      // Each car is hit at the nose and swings round its tail; the nearer one to the impact goes further.
+      const hard = B.smashed ? clamp(1.25 - Math.abs(B.smashedLat - side * 0.4) * 0.22, 0.55, 1.25) : 0
+      this.place(car.group, B.s + k * 4.5 * hard, side * (2.12 + k * 2.3 * hard), -side * (Math.PI / 2) * (1 - k * 0.72 * hard), k * side * 0.06)
+      car.lamp.material.color.setHex((blink + (side > 0 ? 1 : 0)) % 2 ? 0xff3b2a : 0x5a1410)
+    }
+    const F = this.flagman
+    if (!F) return
+    F.group.visible = near
+    const fs = B.s - BLOCK.flagmanAhead
+    if (B.flagman === 'down') {
+      // On his back in the road, a little way on from where he stood.
+      F.group.position.set(cx(fs + 3) + BLOCK.flagmanLat, hy(fs + 3) + 0.2, -(fs + 3))
+      F.group.rotation.set(-Math.PI / 2, -Math.atan(dcx(fs)) + 0.5, 0, 'YXZ')
+      F.arm.rotation.z = 2.6
+    } else {
+      // Clear means he has thrown himself towards the nearer kerb.
+      const lat = B.flagman === 'clear' ? BLOCK.flagmanLat + (B.open > 0 ? -2.6 : 2.9) : BLOCK.flagmanLat
+      F.group.position.set(cx(fs) + lat, hy(fs) + 0.06, -fs)
+      // He faces the traffic coming at him.
+      F.group.rotation.set(0, -Math.atan(dcx(fs)) + Math.PI, 0, 'YXZ')
+      F.arm.rotation.z = B.flagman === 'waving' ? Math.sin(clock * 7) * 0.5 : 0.2
+    }
   }
 
   /** A board on two posts beside the road, facing the driver. */

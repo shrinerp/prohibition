@@ -6,7 +6,7 @@
  * score. Each leg is hotter than the last, and the run ends when the driver is
  * caught. Nothing here touches the server or a real game.
  */
-import { CHASE_VEHICLES, type ChaseResult, type PopulationTier } from './constants'
+import { CHASE, CHASE_VEHICLES, type ChaseResult, type PopulationTier } from './constants'
 import type { ChaseParams } from './sim'
 
 export const ARCADE = {
@@ -14,6 +14,8 @@ export const ARCADE = {
   startHeat: 10,
   heatPerLeg: 15,
   maxHeat: 100,
+  /** The police start setting up roadblocks on this leg, on roads with room for one. */
+  roadblocksFromLeg: 3,
 } as const
 
 export const ARCADE_VEHICLES: Array<{ id: string; name: string; blurb: string }> = [
@@ -55,6 +57,7 @@ export function legSetup(vehicle: string, leg: number, runSeed: number, heatOffs
     populationTier: legTier(leg),
     seed,
     jump: true,
+    roadblock: leg >= ARCADE.roadblocksFromLeg,
     // Every leg is a different road, unless the fixed one is asked for.
     course: classic ? undefined : seed,
   }
@@ -79,13 +82,19 @@ export function newRun(vehicle: string): ArcadeRun {
   return { vehicle, legs: 0, delivered: 0, seconds: 0, over: false, heatOffset: 0, nextCrateValue: 1 }
 }
 
-/** Fold a finished leg into the run. Crates only count if the county line was reached. */
+/**
+ * Fold a finished leg into the run. Crates only count if the county line was reached.
+ * Running down the officer at a roadblock forfeits any bonus on the load, and every county
+ * from there on is hotter for it.
+ */
 export function applyLeg(run: ArcadeRun, result: ChaseResult): ArcadeRun {
   if (run.over) return run
   const seconds = Math.round((run.seconds + result.seconds) * 10) / 10
   if (!result.escaped) return { ...run, seconds, over: true }
-  const earned = Math.round(Math.max(0, result.cargoKept) * run.nextCrateValue)
-  return { ...run, legs: run.legs + 1, delivered: run.delivered + earned, seconds, nextCrateValue: 1 }
+  const struck = result.officerStruck === true
+  const earned = Math.round(Math.max(0, result.cargoKept) * (struck ? Math.min(1, run.nextCrateValue) : run.nextCrateValue))
+  const heatOffset = run.heatOffset + (struck ? CHASE.officerStruckHeat : 0)
+  return { ...run, legs: run.legs + 1, delivered: run.delivered + earned, seconds, nextCrateValue: 1, heatOffset }
 }
 
 export interface ArcadeBest { delivered: number; legs: number }
@@ -143,6 +152,10 @@ const NARRATION = {
     'You cross the line with an empty bed. The man you were hauling for does not accept apologies, but he does accept teeth.',
     'Nothing left to deliver. You have risked your neck to move air across a county line.',
   ],
+  struckOfficer: [
+    'You crossed the line, and left a policeman lying in the road behind you. He had a wife. Every deputy from here on has been told your plates.',
+    'The officer you ran down was nineteen. The buyer has heard already and docks you for the trouble. The law will not be so reasonable.',
+  ],
   caughtEarly: [
     'Pinched before the first county line. The deputies split your load three ways and book you for the empty truck.',
     'They work you over in the back of the wagon, mostly out of boredom. Your liquor is at the sheriff\'s poker game by nine.',
@@ -160,6 +173,7 @@ export type NarrationKind = keyof typeof NARRATION
 /** Which line fits how a leg ended. */
 export function narrationKind(run: ArcadeRun, last: ChaseResult): NarrationKind {
   if (!last.escaped) return run.delivered > 0 ? 'caughtLate' : 'caughtEarly'
+  if (last.officerStruck === true) return 'struckOfficer'
   if (last.cargoKept <= 0) return 'crossedEmpty'
   return last.cargoDumped + last.cargoSmashed === 0 ? 'crossedWhole' : 'crossedLight'
 }

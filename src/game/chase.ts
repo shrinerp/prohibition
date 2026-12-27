@@ -38,6 +38,8 @@ export const CHASE = {
   policeMinSpeedPerHeat: 0,
   /** Heat added by escaping in a chase. The dice give +5; a chase is won far more often, so it costs more. */
   escapeHeat: 10,
+  /** Heat added for running down the officer at a roadblock, escaped or not. */
+  officerStruckHeat: 15,
   /** Longest run the server will believe, in seconds. */
   maxSeconds: 600,
   /** Seconds allowed between starting a chase and its result arriving, on top of the run itself (loading, network). */
@@ -67,6 +69,8 @@ export interface ChaseResult {
   cargoSmashed: number
   /** Time from the start of the chase to its end. */
   seconds: number
+  /** Set when the driver ran down the officer at a roadblock. */
+  officerStruck?: boolean
 }
 
 /** What the server knew when it issued the encounter. */
@@ -98,6 +102,8 @@ export interface RunChaseResult {
   heatDelta: number
   /** Units to remove from the stopped vehicle (dumped + smashed). */
   cratesLost: number
+  /** True if the driver ran down the officer at a roadblock; the heat for it is already in heatDelta. */
+  officerStruck: boolean
   /** 'chase' when the reported result was used, 'dice' when it was rejected. */
   decidedBy: 'chase' | 'dice'
   rejection: ChaseRejection | null
@@ -152,7 +158,8 @@ export function validateChaseResult(result: unknown, ctx: ChaseContext): ChaseRe
     typeof r.escaped !== 'boolean' ||
     !isCount(r.cargoKept) || !isCount(r.cargoDumped) || !isCount(r.cargoSmashed) ||
     typeof r.seed !== 'number' ||
-    typeof r.seconds !== 'number' || !Number.isFinite(r.seconds) || r.seconds <= 0
+    typeof r.seconds !== 'number' || !Number.isFinite(r.seconds) || r.seconds <= 0 ||
+    (r.officerStruck !== undefined && typeof r.officerStruck !== 'boolean')
   ) return 'malformed'
 
   if (!VEHICLES[ctx.vehicleId]) return 'unknown_vehicle'
@@ -182,16 +189,19 @@ export function validateChaseResult(result: unknown, ctx: ChaseContext): ChaseRe
 export function resolveRunChase(result: unknown, ctx: ChaseContext, fallbackRoll: number): RunChaseResult {
   const rejection = validateChaseResult(result, ctx)
   if (rejection) {
-    return { ...resolveRun(fallbackRoll), cratesLost: 0, decidedBy: 'dice', rejection }
+    return { ...resolveRun(fallbackRoll), cratesLost: 0, officerStruck: false, decidedBy: 'dice', rejection }
   }
   const r = result as ChaseResult
   // Reuse the dice outcomes so jail and the heat for being caught can never drift apart.
   // Only the heat for an escape differs.
   const outcome = resolveRun(r.escaped ? 12 : 2)
+  const struck = r.officerStruck === true
   return {
     ...outcome,
-    heatDelta: r.escaped ? CHASE.escapeHeat : outcome.heatDelta,
+    // Running down a policeman is remembered whether or not the driver got away.
+    heatDelta: (r.escaped ? CHASE.escapeHeat : outcome.heatDelta) + (struck ? CHASE.officerStruckHeat : 0),
     cratesLost: r.cargoDumped + r.cargoSmashed,
+    officerStruck: struck,
     decidedBy: 'chase',
     rejection: null,
   }
