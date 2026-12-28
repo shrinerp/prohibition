@@ -89,6 +89,41 @@ What moved it, in the order it was found:
 
 The scripted drivers ram when they are comfortably over the speed and otherwise go round; they never hit the officer. The figures elsewhere in this file were measured before the roadblock, so at heat 50 and above read them alongside this table.
 
+## Fighting back
+
+A police car level with the player can be struck (`SHOVE` in `chase/constants.ts`). First contact at more
+than 2.6 m/s sideways is a blow: the police car is thrown 2 to 3 metres sideways, the player bounces
+back, keeps 90% of their speed and takes 0.2 on the meter. Slower contact is a lean, which pushes the
+police car and costs 2 m/s of speed a second. A police car that ends up 1.5 m past the edge of the
+road within 0.7 s of either has been run off it and is out for 2 seconds (a crate stops one for 3).
+Police level with the player back away at no more than 2 m/s, so a swing connects in under a second.
+
+It is meant as an option with a price, not a way out. The first version (5% speed, no meter cost,
+0.9 m past the edge, 3 s out) took a full roadster at heat 100 from 27% to 89% and was thrown out.
+The drivers below are the usual careful one and `brawlingDriver`, who is the same but swings at any
+police car level with it on the verge side, every time, with perfect timing: an upper bound on what a
+player gets from fighting. 100 chases a figure, small and major cities pooled.
+
+| vehicle | heat | careful, half load | fights, half load | careful, full load | fights, full load |
+|---|---|---|---|---|---|
+| workhorse | 45 | 100% | 100% | 78% | 77% |
+| workhorse | 85 | 81% | 87% | 35% | 21% |
+| workhorse | 100 | 76% | 81% | 29% | 17% |
+| roadster | 45 | 98% | 98% | 86% | 86% |
+| roadster | 85 | 80% | 78% | 54% | 66% |
+| roadster | 100 | 76% | 74% | 25% | 55% |
+| truck | 45 | 80% | 80% | 49% | 49% |
+| truck | 85 | 61% | 69% | 5% | 9% |
+| truck | 100 | 45% | 72% | 6% | 12% |
+| whiskey_runner | 45 | 100% | 100% | 86% | 86% |
+| whiskey_runner | 85 | 94% | 94% | 76% | 78% |
+| whiskey_runner | 100 | 96% | 96% | 80% | 80% |
+
+Fighting helps most where a chase is lost in its last hundred metres with police alongside (a full
+roadster or a half-loaded truck at heat 100), and hurts where speed is what is short (a full pickup).
+At heat 45 and below the police are rarely level for long enough to matter. The scripted drivers that
+do not fight on purpose are within a few points of where they were before the change.
+
 ## Decisions
 
 - **Heat for escaping in a chase: +10** (`CHASE.escapeHeat`). The dice stay at +5. A chase is won far more often than a dice roll, so it costs more heat, and repeated chases push a player toward three police cars.

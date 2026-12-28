@@ -126,3 +126,24 @@ export function escapeRate(
   }
   return { runs: seeds, escapeRate: escaped / seeds, cratesLost: lost / seeds, seconds: seconds / seeds }
 }
+
+/**
+ * A driver who fights back: like `skilledDriver`, but when a police car is level and on the side
+ * nearer the edge of the road, swings into it to run it off.
+ */
+export function brawlingDriver(skill: Skill, seed: number): Driver {
+  const base = skilledDriver(skill, seed)
+  return sim => {
+    const input = base(sim)
+    const P = sim.player
+    if (P.air || P.wet || P.track) return input
+    for (const c of sim.cops) {
+      if (c.stun > 0 || c.track || c.shoveCd > 0) continue
+      const off = c.lat - P.lat
+      if (Math.abs(P.s - c.s) > 2.5 || Math.abs(off) > 3.4) continue
+      // Only toward the verge on its side, and only with room for it to go over.
+      if (Math.sign(off) * c.lat > 2.2) return { ...input, steer: Math.sign(off) }
+    }
+    return input
+  }
+}

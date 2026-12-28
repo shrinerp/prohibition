@@ -2,6 +2,7 @@ import {
   CHASE_SIM as T, CHASE_TRAFFIC_GAP, CHASE_VEHICLES, FALLBACK_VEHICLE,
   chasePoliceCount, chasePoliceSpeed, chaseTopSpeed,
   type ChaseResult, type PopulationTier,
+  SHOVE,
 } from './constants'
 import {
   DIRT, LAT_LIMIT, ROAD_HALF, RUN, SCENERY, bulgeBend, clamp, courseFor, ddcx, merging, onDirtRoad, rng, roadPace, trackAt, trackLat, trackSlope, useCourse,
@@ -50,7 +51,9 @@ export type ChaseEvent =
   | { type: 'crash'; what: 'pole' | 'tree' | 'head_on' | 'rear_end'; crateSmashed: boolean }
   | { type: 'rammed' }
   | { type: 'dumped' }
-  | { type: 'cop_wrecked'; by: 'crate' | 'traffic' | 'river' | 'roadblock' }
+  | { type: 'cop_wrecked'; by: 'crate' | 'traffic' | 'river' | 'roadblock' | 'shove' }
+  /** The player has swung into a police car alongside and knocked it sideways. */
+  | { type: 'shoved' }
   | { type: 'jump_ahead' }
   | { type: 'airborne' }
   | { type: 'landed' }
@@ -68,6 +71,8 @@ export type ChaseEvent =
 export interface Cop {
   s: number; lat: number; v: number
   stun: number; spin: number; slide: number; bump: number
+  /** Sideways speed left from a blow by the player; time before it can be struck again; time left in which leaving the road counts as being run off it; whether it was touching the player's side last step. */
+  shove: number; shoveCd: number; pushed: number; touch: boolean
   /** Where this car tries to sit relative to the player: behind, or on a flank. */
   slot: number
   /** Height above the road, and whether the car is in the air or in the river. */
@@ -164,7 +169,7 @@ export function createChase(params: ChaseParams): ChaseSim {
   const cops: Cop[] = []
   const slots = [0, -2.4, 2.4]
   for (let i = 0; i < chasePoliceCount(heat); i++) {
-    cops.push({ s: -T.copHeadStart - i * T.copSpacing, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, slot: slots[i], y: 0, vy: 0, air: false, wet: false, fords: false, track: null })
+    cops.push({ s: -T.copHeadStart - i * T.copSpacing, lat: i % 2 ? -2.5 : 2.5, v: 12, stun: 0, spin: 0, slide: 0, bump: 0, shove: 0, shoveCd: 0, pushed: 0, touch: false, slot: slots[i], y: 0, vy: 0, air: false, wet: false, fords: false, track: null })
   }
 
   const gap = CHASE_TRAFFIC_GAP[params.populationTier] ?? CHASE_TRAFFIC_GAP.medium
@@ -505,6 +510,8 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
   let near = false
   for (const c of sim.cops) {
     c.bump -= dt
+    c.shoveCd -= dt
+    c.pushed -= dt
     const gap = P.s - c.s
     // A car close behind a player who has turned onto the dirt road turns onto it too, if it has
     // not yet gone far past the fork; the rest keep to the highway.
@@ -589,7 +596,21 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
       // Not in each other's tracks: a crate dropped on the verge should not stop the lot of them.
       if (B && round) wantLat = B.open * (BLOCK.copVergeLat + sim.cops.indexOf(c) * BLOCK.copVergeSpread)
       if (!c.track) wantLat = clamp(wantLat, -T.copLatLimit, T.copLatLimit)
-      c.lat += clamp(wantLat - c.lat, -5.5 * dt, 5.5 * dt)
+      // A car that has just been struck is going where the blow sent it, not where it wants to.
+      if (Math.abs(c.shove) < 1.5) {
+        let step = clamp(wantLat - c.lat, -5.5 * dt, 5.5 * dt)
+        // Level with the player and close, it stands its ground: it gives way only slowly, so a
+        // player who swings at it connects instead of chasing it across the road.
+        const off = c.lat - P.lat
+        if (!c.track && Math.abs(gap) < SHOVE.standLength && Math.abs(off) < SHOVE.standWidth && step * off > 0) step = clamp(step, -SHOVE.giveWay * dt, SHOVE.giveWay * dt)
+        c.lat += step
+      }
+      if (c.shove !== 0) {
+        c.lat += c.shove * dt
+        c.shove *= Math.max(0, 1 - SHOVE.decay * dt)
+        if (Math.abs(c.shove) < 0.3) c.shove = 0
+        if (!c.track) c.lat = clamp(c.lat, -T.copLatLimit, T.copLatLimit)
+      }
     }
     const copBefore = c.s
     c.s += c.v * dt * (c.track ? 1 : roadPace(c.s))
@@ -622,11 +643,35 @@ function stepRunning(sim: ChaseSim, input: ChaseInput, dt: number, events: Chase
           events.push({ type: 'rammed' })
         }
       } else {
-        // Side by side: the police car shoulders the player over.
+        // Side by side. Swing into the police car and it is knocked away; otherwise it shoulders
+        // the player over, and the player can lean back on it.
         const sign = dl >= 0 ? 1 : -1
-        c.lat = P.lat + sign * WID
-        P.latVel -= sign * 16 * dt
+        const closing = P.latVel * sign
+        if (!c.touch && closing > SHOVE.swing && c.shoveCd <= 0) {
+          c.shove = sign * Math.min(SHOVE.throwMax, SHOVE.throwBase + closing * SHOVE.throwPerSwing)
+          c.shoveCd = SHOVE.cooldown
+          c.pushed = SHOVE.window
+          P.latVel = -sign * SHOVE.rebound
+          P.v *= SHOVE.speedKept
+          sim.meter += SHOVE.meter
+          sim.shake = Math.max(sim.shake, 0.5)
+          events.push({ type: 'shoved' })
+        } else {
+          c.lat = P.lat + sign * WID
+          P.latVel -= sign * 16 * dt
+          if (closing > SHOVE.lean) { c.pushed = SHOVE.window; P.v = Math.max(0, P.v - SHOVE.grind * dt) }
+        }
+        c.touch = true
       }
+    } else c.touch = false
+    // Struck or pushed over the edge of the road: it has been run off it. Not on a dirt road, and
+    // not where the police are on the verge anyway, going round their own roadblock.
+    if (c.pushed > 0 && !c.track && Math.abs(c.lat) > ROAD_HALF + SHOVE.offRoad && !(B && !B.smashed && Math.abs(c.s - B.s) < BLOCK.copSteerFrom)) {
+      c.stun = SHOVE.stun; c.slide = Math.sign(c.lat) * 4; c.shove = 0; c.pushed = 0
+      sim.copsWrecked++
+      sim.shake = Math.max(sim.shake, 0.3)
+      events.push({ type: 'cop_wrecked', by: 'shove' })
+      continue
     }
     if (Math.abs(ds) < 5.5 && Math.abs(dl) < 2.6) near = true
 
