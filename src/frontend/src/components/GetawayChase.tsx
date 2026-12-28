@@ -51,7 +51,8 @@ function eventText(e: ChaseEvent): string | null {
       return e.crateSmashed ? `${what} A crate smashed.` : what
     }
     case 'rammed': return 'Rammed'
-    case 'cop_wrecked': return e.by === 'crate' ? 'A police car spun out' : e.by === 'river' ? 'A police car is in the river' : e.by === 'roadblock' ? 'A police car hit the wreckage' : 'A police car hit traffic'
+    case 'shoved': return 'Shoved a police car'
+    case 'cop_wrecked': return e.by === 'shove' ? 'Ran a police car off the road' : e.by === 'crate' ? 'A police car spun out' : e.by === 'river' ? 'A police car is in the river' : e.by === 'roadblock' ? 'A police car hit the wreckage' : 'A police car hit traffic'
     case 'roadblock_ahead': {
       const round = `go round on the ${e.open > 0 ? 'right' : 'left'} verge`
       return e.ramMph === null ? `Roadblock — too light to ram. ${round[0].toUpperCase()}${round.slice(1)}` : `Roadblock — ram it at ${e.ramMph} mph, or ${round}`

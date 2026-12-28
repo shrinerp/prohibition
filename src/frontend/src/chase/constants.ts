@@ -133,3 +133,29 @@ export function chasePoliceCount(heat: number): number {
   if (heat < 70) return 2
   return 3
 }
+
+/**
+ * Fighting back against a police car alongside. Swing into it and it is knocked sideways; lean on
+ * it and it is pushed. Either way, a police car forced over the edge of the road spins out. It
+ * costs speed, and the meter keeps filling while they are that close. See docs/chase-balance.md.
+ */
+export const SHOVE = {
+  /** Sideways speed into the police car, in m/s, that makes first contact a blow and not a lean. */
+  swing: 2.6,
+  /** A police car level with the player (within this many metres along and across) backs away from them no faster than `giveWay` m/s. */
+  standLength: 4, standWidth: 3.6, giveWay: 2,
+  /** How fast the blow sends it sideways: a base, more for a harder swing, up to a limit. It dies away at `decay` a second. */
+  throwBase: 6, throwPerSwing: 0.9, throwMax: 11, decay: 3.5,
+  /** The player bounces back off it at this speed, and keeps this share of forward speed. */
+  rebound: 3, speedKept: 0.9,
+  /** Tangling with them is a risk: each blow adds this much to the meter. */
+  meter: 0.2,
+  /** Seconds before the same car can be struck again. */
+  cooldown: 2,
+  /** Pressing sideways faster than this counts as pushing it, and costs this much speed a second. */
+  lean: 0.6, grind: 2,
+  /** A police car this far past the edge of the road, within `window` seconds of being struck or pushed, has been run off it. */
+  offRoad: 1.5, window: 0.7,
+  /** Seconds a police car run off the road is out of it: less than one stopped by a crate. */
+  stun: 2,
+} as const
