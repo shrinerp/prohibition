@@ -8,6 +8,7 @@ import { BLOCK } from './roadblock'
 import { FRONT_REACH, planFarm, planTownBuilding, type Building, type TownKind } from './buildings'
 import { DETAIL_PBR, finishOf, type Finish } from './finish'
 import { DETAIL_METRES, DETAIL_SIZE, detailPixels, type DetailKind } from './textures'
+import { DUSK, HEADLAMPS, beamPixels, glareFacing, starField } from './lamps'
 import { SMOKE, puffAt, puffPixels, type Puff } from './smoke'
 import { treeLook, treeShape } from './treeshapes'
 import { POLICE_LAMP, policeCarParts, planJalopy, playerExtras, type Part } from './jalopy'
@@ -21,9 +22,9 @@ import type { QualityLevel } from './quality'
  * when the chase is unmounted.
  */
 
-const HORIZON = 0xe2a258
+const HORIZON = DUSK.horizon
 /** Where the sun's light comes from. */
-const SUN_FROM = new THREE.Vector3(-1, 0.55, -0.45)
+const SUN_FROM = new THREE.Vector3(-1, 0.2, -0.45)
 /** In the physically based mode: how strongly the sky is reflected, and how much of the plain fill light is kept. */
 const PBR_LOOK = { sky: 1.0, fill: 0.72 }
 const DARK = 0x1c1816, BRASS = 0xb08d3c, GLASS = 0x2b2a2c, WOOD = 0x6e4f33, SKIN = 0xc99b78
@@ -118,6 +119,12 @@ export class ChaseRenderer {
   /** Walls and roofs: the same as `body`, with boards and courses in place of grime. */
   private get walls(): THREE.Material { return this.pbr ? this.wallsPair.pbr : this.wallsPair.plain }
   private details = new Map<DetailKind, THREE.DataTexture>()
+  private stars!: THREE.Points
+  private lamps: { group: THREE.Group; glare: THREE.Sprite[] }[] = []
+  private lampWay = new THREE.Vector3()
+  private beamMap: THREE.DataTexture | null = null
+  private beamGeo: THREE.BufferGeometry | null = null
+  private beamMat: THREE.MeshBasicMaterial | null = null
   private plumes: { x: number; y: number; z: number; sprites: THREE.Sprite[] }[] = []
   private puffMap: THREE.DataTexture | null = null
   private puff: Puff = { x: 0, y: 0, z: 0, size: 0, opacity: 0, turn: 0 }
@@ -176,11 +183,11 @@ export class ChaseRenderer {
     this.renderer.setClearColor(HORIZON)
     this.scene.fog = new THREE.Fog(HORIZON, 110, 640)
 
-    const hemi = new THREE.HemisphereLight(0xffdcaa, 0x3a2a26, 0.85 * LIGHT)
-    const ambient = new THREE.AmbientLight(0xffffff, 0.18 * LIGHT)
+    const hemi = new THREE.HemisphereLight(DUSK.skyLight, DUSK.groundLight, 0.85 * LIGHT * DUSK.fill)
+    const ambient = new THREE.AmbientLight(0xffffff, 0.18 * LIGHT * DUSK.ambient)
     this.fill = [{ light: hemi, full: hemi.intensity }, { light: ambient, full: ambient.intensity }]
     this.scene.add(hemi, ambient)
-    const sunLight = new THREE.DirectionalLight(0xffb469, 0.95 * LIGHT)
+    const sunLight = new THREE.DirectionalLight(DUSK.sunLight, 0.95 * LIGHT * DUSK.sunStrength)
     sunLight.position.copy(SUN_FROM)
     this.scene.add(sunLight)
 
@@ -303,8 +310,16 @@ export class ChaseRenderer {
     this.camera.lookAt(line(ahead) + this.camLat * 0.4, hy(ahead) + 1.0 + this.camLift * 0.5, -ahead)
 
     this.dome.position.copy(this.camera.position)
-    this.sun.position.set(this.camera.position.x - 230, this.camera.position.y + 62, this.camera.position.z - 640)
+    this.stars.position.copy(this.camera.position)
+    this.sun.position.set(this.camera.position.x - 230, this.camera.position.y + DUSK.sunHeight, this.camera.position.z - 640)
     this.sun.lookAt(this.camera.position)
+    // A lamp glares when its car is pointing at you, and not at all from behind.
+    for (const car of this.lamps) {
+      if (!car.group.visible) continue
+      car.group.getWorldDirection(this.lampWay)
+      const k = glareFacing(-this.lampWay.x, -this.lampWay.z, this.camera.position.x - car.group.position.x, this.camera.position.z - car.group.position.z)
+      for (const g of car.glare) { g.visible = k > 0.01; g.material.opacity = k * HEADLAMPS.glareOpacity }
+    }
     this.renderer.render(this.scene, this.camera)
   }
 
@@ -326,6 +341,7 @@ export class ChaseRenderer {
     this.pairs.forEach(p => { p.plain.dispose(); p.pbr.dispose() })
     this.envMap?.dispose()
     this.puffMap?.dispose()
+    this.beamMap?.dispose()
     this.details.clear()
     this.shadowGeo.dispose()
     this.crates.clear()
@@ -513,22 +529,34 @@ export class ChaseRenderer {
     const g = new THREE.SphereGeometry(700, 24, 16)
     const pos = g.attributes.position
     const cols: number[] = []
-    const cH = new THREE.Color(HORIZON), cM = new THREE.Color(0x8d4a48), cT = new THREE.Color(0x2a1c31), tmp = new THREE.Color()
+    const cH = new THREE.Color(HORIZON), cM = new THREE.Color(DUSK.band), cT = new THREE.Color(DUSK.zenith), tmp = new THREE.Color()
     for (let i = 0; i < pos.count; i++) {
       const t = pos.getY(i) / 700
       if (t <= 0.01) tmp.copy(cH)
-      else if (t < 0.2) tmp.copy(cH).lerp(cM, smooth((t - 0.01) / 0.19))
-      else tmp.copy(cM).lerp(cT, smooth((t - 0.2) / 0.45))
+      else if (t < DUSK.bandAt) tmp.copy(cH).lerp(cM, smooth((t - 0.01) / (DUSK.bandAt - 0.01)))
+      else tmp.copy(cM).lerp(cT, smooth((t - DUSK.bandAt) / 0.4))
       cols.push(tmp.r, tmp.g, tmp.b)
     }
     g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
     this.dome = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }))
     this.dome.frustumCulled = false
     this.dome.renderOrder = -2
-    this.sun = new THREE.Mesh(new THREE.CircleGeometry(34, 24), new THREE.MeshBasicMaterial({ color: 0xffe6ad, fog: false, depthWrite: false }))
+    this.sun = new THREE.Mesh(new THREE.CircleGeometry(34, 24), new THREE.MeshBasicMaterial({ color: DUSK.sun, fog: false, depthWrite: false }))
     this.sun.frustumCulled = false
     this.sun.renderOrder = -1
-    this.scene.add(this.dome, this.sun)
+    // The first stars, high up where the sky has gone dark.
+    const starAt: number[] = [], starCol: number[] = []
+    for (const st of starField()) {
+      starAt.push(st.x * 680, st.y * 680, st.z * 680)
+      starCol.push(st.bright, st.bright * 0.95, st.bright * 0.85)
+    }
+    const sg = new THREE.BufferGeometry()
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(starAt, 3))
+    sg.setAttribute('color', new THREE.Float32BufferAttribute(starCol, 3))
+    this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending }))
+    this.stars.frustumCulled = false
+    this.stars.renderOrder = -1
+    this.scene.add(this.dome, this.sun, this.stars)
   }
 
   /* ---------- land, road, trees, poles, barns, county line ---------- */
@@ -1240,7 +1268,7 @@ export class ChaseRenderer {
 
   /* ---------- cars ---------- */
 
-  private finishCar(b: Builder, lights: Builder, halfLen: number, shadowWid: number, sag = 0): THREE.Group {
+  private finishCar(b: Builder, lights: Builder, halfLen: number, shadowWid: number, sag = 0, lampsAt: number | null = 0.62): THREE.Group {
     const g = new THREE.Group()
     const body = b.mesh(this.body)
     body.rotation.z = sag
@@ -1251,7 +1279,46 @@ export class ChaseRenderer {
     shadow.position.y = 0.05
     shadow.scale.set(shadowWid * 1.45, halfLen * 1.15, 1)
     g.add(shadow)
+    if (lampsAt !== null) this.addHeadlamps(g, halfLen, lampsAt)
     return g
+  }
+
+  /**
+   * Lamps for a car that is not the player's: a pool of light on the road ahead of it, and a glare
+   * at each lamp for when it is coming toward you. Neither is a real light.
+   */
+  private addHeadlamps(g: THREE.Group, halfLen: number, lampsAt: number): void {
+    if (!this.puffMap) {
+      this.puffMap = new THREE.DataTexture(puffPixels(64), 64, 64, THREE.RGBAFormat)
+      this.puffMap.magFilter = this.puffMap.minFilter = THREE.LinearFilter
+      this.puffMap.needsUpdate = true
+    }
+    if (!this.beamMap) {
+      this.beamMap = new THREE.DataTexture(beamPixels(32, 64), 32, 64, THREE.RGBAFormat)
+      this.beamMap.magFilter = this.beamMap.minFilter = THREE.LinearFilter
+      this.beamMap.needsUpdate = true
+      const geo = new THREE.PlaneGeometry(HEADLAMPS.poolWide, HEADLAMPS.poolLong)
+      geo.rotateX(-Math.PI / 2)
+      this.beamGeo = geo
+      this.beamMat = new THREE.MeshBasicMaterial({
+        map: this.beamMap, color: HEADLAMPS.colour, transparent: true, opacity: HEADLAMPS.poolOpacity, blending: THREE.AdditiveBlending,
+        depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+      })
+    }
+    const pool = new THREE.Mesh(this.beamGeo!, this.beamMat!)
+    pool.position.set(0, 0.1, -(halfLen + HEADLAMPS.poolLong / 2 - 0.4))
+    pool.renderOrder = 1
+    g.add(pool)
+    const glare: THREE.Sprite[] = []
+    for (const x of lampsAt === 0 ? [0] : [-lampsAt, lampsAt]) {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.puffMap, color: HEADLAMPS.colour, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }))
+      sprite.scale.set(HEADLAMPS.glare, HEADLAMPS.glare, 1)
+      sprite.position.set(x, 1.05, -(halfLen + 0.05))
+      sprite.renderOrder = 3
+      glare.push(sprite)
+      g.add(sprite)
+    }
+    this.lamps.push({ group: g, glare })
   }
 
   /** Put a list of parts into a car being built: lit ones with the lamps, the rest with the body. */
@@ -1339,7 +1406,12 @@ export class ChaseRenderer {
       for (const y of [1.1, 1.62]) for (const z of [0.8, 1.45]) for (const x of [-0.36, 0.36]) slots.push([x, y, z])
     }
     this.addParts(b, gl, playerExtras(type))
-    const group = this.finishCar(b, gl, spec.halfLen, shadowWid)
+    const group = this.finishCar(b, gl, spec.halfLen, shadowWid, 0, null)
+    // The one pair of lamps that really lights the road: the ones you are driving by.
+    const beam = new THREE.SpotLight(HEADLAMPS.colour, HEADLAMPS.strength, HEADLAMPS.reach, HEADLAMPS.spread, HEADLAMPS.soft, HEADLAMPS.falloff)
+    beam.position.set(0, 1.25, -(spec.halfLen + 0.15))
+    beam.target.position.set(0, -0.4, -(spec.halfLen + 30))
+    group.add(beam, beam.target)
     const crates = slots.map(p => {
       const m = new Builder().box(0.5, 0.5, 0.5, 0xb0803f, 0, 0, 0).box(0.52, 0.1, 0.52, 0x7d5527, 0, 0.12, 0).mesh(this.body)
       m.position.set(p[0], p[1], p[2])
